@@ -247,7 +247,7 @@ function JobCard({ job }: { job: Job }) {
       )}
       {open && (
         <div className="px-3 pb-2 pl-8">
-          <JobSteps steps={job.steps} dense />
+          <JobSteps steps={job.steps} dense running={job.status === "running"} />
           {job.error && (
             <p className="mt-1 text-xs text-status-bad">
               {job.error.code}: {job.error.message}

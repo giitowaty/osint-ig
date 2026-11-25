@@ -42,9 +42,9 @@ export function StepIcon({ status, className }: { status: JobStep["status"]; cla
 }
 
 /** Oś kroków zadania: każdy krok z ikoną stanu, czasem i opisem wyniku. */
-export function JobSteps({ steps, dense = false }: { steps: JobStep[]; dense?: boolean }) {
+export function JobSteps({ steps, dense = false, running = true }: { steps: JobStep[]; dense?: boolean; running?: boolean }) {
   if (!steps.length) {
-    return <p className="text-xs text-muted-foreground">Czekam na pierwszy krok z serwera…</p>
+    return running ? <p className="text-xs text-muted-foreground">Czekam na pierwszy krok z serwera…</p> : null
   }
   return (
     <ol className={cn("flex flex-col", dense ? "gap-0.5" : "gap-1")}>
