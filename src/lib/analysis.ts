@@ -15,9 +15,14 @@ export function fmtCompact(n: number | null | undefined): string {
   return Math.abs(n) < 10000 ? nf.format(n) : nfCompact.format(n)
 }
 
+export function fmtFixed(n: number | null | undefined, digits: number): string {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return "—"
+  return new Intl.NumberFormat("pl-PL", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(Number(n))
+}
+
 export function fmtMs(ms: number | undefined | null): string {
   if (ms == null) return ""
-  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`
+  return ms < 1000 ? `${ms} ms` : `${fmtFixed(ms / 1000, ms < 10000 ? 2 : 1)} s`
 }
 
 export function fmtTime(at: number): string {
@@ -79,7 +84,7 @@ export function insights(p: Profile, stats: Stats): Insight[] {
       text = "obserwuje więcej kont, niż samo ma obserwujących (typowe dla kont prywatnych, nowych lub botów)"
       tone = "warn"
     }
-    out.push({ key: "ratio", title: `Ratio ${r.toFixed(2)}`, text, tone })
+    out.push({ key: "ratio", title: `Ratio ${fmtFixed(r, 2)}`, text, tone })
   }
   if (stats.posts != null) {
     const n = stats.posts
@@ -206,14 +211,14 @@ export function exportText(data: ProfilePayload): string {
   if (p.category) L.push(`Kategoria IG: ${p.category}`)
   L.push(`Obserwujący: ${fmt(p.followers)} | Obserwuje: ${fmt(p.following)} | Posty: ${fmt(p.posts)}`)
   const r = ratio(p)
-  if (r !== null) L.push(`Ratio: ${r.toFixed(2)}`)
+  if (r !== null) L.push(`Ratio: ${fmtFixed(r, 2)}`)
   if (c?.classification)
     L.push(`Klasyfikacja: ${c.classification.primary} [${c.classification.labels.map((l) => l.label).join(", ")}]`)
   if (s) {
     L.push("")
     L.push(`Treści (${s.count} ost. postów): ${s.typeCounts.image} zdjęć, ${s.typeCounts.video} wideo, ${s.typeCounts.carousel} karuzel`)
-    if (s.engagement != null) L.push(`Zaangażowanie: ${s.engagement.toFixed(2)}% (${engagementLabel(s.engagement)})`)
-    if (s.cadenceDays != null) L.push(`Częstotliwość: co ~${s.cadenceDays.toFixed(1)} dnia`)
+    if (s.engagement != null) L.push(`Zaangażowanie: ${fmtFixed(s.engagement, 2)}% (${engagementLabel(s.engagement)})`)
+    if (s.cadenceDays != null) L.push(`Częstotliwość: co ~${fmtFixed(s.cadenceDays, 1)} dnia`)
     if (s.topTags.length) L.push(`Hashtagi: ${s.topTags.map((t) => "#" + t.tag).join(" ")}`)
   }
   if (c?.topics?.topics?.length)

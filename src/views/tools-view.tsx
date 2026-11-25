@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { PageBody, Panel } from "@/components/profile-parts"
 import { Button } from "@/components/ui/button"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
-import { downloadJson } from "@/lib/analysis"
+import { downloadJson, fmtFixed } from "@/lib/analysis"
 import { BOOKMARKLET_HREF } from "@/lib/collector"
 import { importSession, savedSize } from "@/lib/persist"
 import { isTauri } from "@/lib/runtime"
@@ -85,7 +85,7 @@ export function ToolsView() {
           <div className="flex flex-col gap-3 text-sm">
             <p className="text-muted-foreground">
               {order.length} {order.length === 1 ? "profil" : "profili"} w sesji. Sesja (dane, listy, notatki, tagi) zapisuje się
-              lokalnie w IndexedDB{size ? ` (${(size / 1024).toFixed(0)} kB)` : ""} i wraca po restarcie. Cookie sesji IG nie
+              lokalnie w IndexedDB{size ? ` (${fmtFixed(size / 1024, 0)} kB)` : ""} i wraca po restarcie. Cookie sesji IG nie
               jest w niej przechowywane.
             </p>
             <input

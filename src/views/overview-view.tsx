@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { analyze } from "@/lib/actions"
-import { contentSummary, engagementLabel, fmt } from "@/lib/analysis"
+import { contentSummary, engagementLabel, fmt, fmtFixed } from "@/lib/analysis"
 import { openExternal } from "@/lib/runtime"
 import { navigate, useStore } from "@/lib/store"
 
@@ -86,7 +86,7 @@ export function OverviewView() {
                 <InsightsList entry={entry} />
                 {sum?.engagement != null && (
                   <p className="mt-4 border-t pt-3 text-sm">
-                    Zaangażowanie <span className="font-semibold">{sum.engagement.toFixed(2)}%</span> jest{" "}
+                    Zaangażowanie <span className="font-semibold">{fmtFixed(sum.engagement, 2)}%</span> jest{" "}
                     <span className="font-semibold">{engagementLabel(sum.engagement)}</span>{" "}
                     <span className="text-muted-foreground">
                       (śr. {fmt(sum.avgLikes)} polubień i {fmt(sum.avgComments)} komentarzy na post względem obserwujących).

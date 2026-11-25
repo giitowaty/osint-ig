@@ -7,7 +7,7 @@ import { PostingHeatmap } from "@/components/posting-heatmap"
 import { PageBody, Panel, ProfileGate } from "@/components/profile-parts"
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { contentSummary, fmt, fmtCompact } from "@/lib/analysis"
+import { contentSummary, fmt, fmtCompact, fmtFixed } from "@/lib/analysis"
 import { openExternal } from "@/lib/runtime"
 import type { Interest, Post } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -98,7 +98,7 @@ function EngagementChart({ posts, followers }: { posts: Post[]; followers: numbe
             tickLine={false}
             axisLine={false}
             width={48}
-            tickFormatter={(v: number) => (metric === "er" ? `${v.toFixed(1)}%` : fmtCompact(v))}
+            tickFormatter={(v: number) => (metric === "er" ? `${fmtFixed(v, 1)}%` : fmtCompact(v))}
           />
           <ChartTooltip
             cursor={{ fill: "var(--muted)" }}
@@ -110,7 +110,7 @@ function EngagementChart({ posts, followers }: { posts: Post[]; followers: numbe
                 }}
                 formatter={(v) => (
                   <span className="tnum font-medium">
-                    {metric === "er" ? `${Number(v).toFixed(2)}%` : fmt(Number(v))} {config[metric].label?.toString().toLowerCase()}
+                    {metric === "er" ? `${fmtFixed(Number(v), 2)}%` : fmt(Number(v))} {config[metric].label?.toString().toLowerCase()}
                   </span>
                 )}
                 hideIndicator

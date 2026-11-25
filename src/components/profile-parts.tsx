@@ -26,7 +26,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { analyze, setManual } from "@/lib/actions"
-import { contentSummary, downloadJson, exportText, fmt, fmtCompact, fmtDate, insights, ratio, type Stats } from "@/lib/analysis"
+import { contentSummary, downloadJson, exportText, fmt, fmtCompact, fmtDate, fmtFixed, insights, ratio, type Stats } from "@/lib/analysis"
 import { openExternal } from "@/lib/runtime"
 import { hasAnySession, useStore, type ProfileEntry } from "@/lib/store"
 import type { ProfilePayload } from "@/lib/types"
@@ -123,19 +123,26 @@ export function StatStrip({ entry, editable }: { entry: ProfileEntry; editable?:
   const u = editable ? entry.username : undefined
   return (
     <div className="grid grid-cols-2 border bg-card sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7 [&>*]:border-b [&>*]:border-border/70 2xl:[&>*]:border-b-0">
-      <StatCell label="Obserwujący" value={fmt(s.followers)} hint={fmtCompact(s.followers)} editKey="followers" username={u} raw={s.followers} />
+      <StatCell
+        label="Obserwujący"
+        value={fmt(s.followers)}
+        hint={s.followers != null && Math.abs(s.followers) >= 10_000 ? fmtCompact(s.followers) : undefined}
+        editKey="followers"
+        username={u}
+        raw={s.followers}
+      />
       <StatCell label="Obserwuje" value={fmt(s.following)} editKey="following" username={u} raw={s.following} />
       <StatCell label="Posty" value={fmt(s.posts)} editKey="posts" username={u} raw={s.posts} />
-      <StatCell label="Ratio" value={r == null ? "—" : r.toFixed(2)} hint="obserwujący ÷ obserwowani" />
+      <StatCell label="Ratio" value={r == null ? "—" : fmtFixed(r, 2)} hint="obserwujący ÷ obserwowani" />
       <StatCell
         label="Zaangażowanie"
-        value={sum?.engagement != null ? `${sum.engagement.toFixed(2)}%` : "—"}
+        value={sum?.engagement != null ? `${fmtFixed(sum.engagement, 2)}%` : "—"}
         hint={sum ? `z ${sum.count} ost. postów` : "brak postów"}
       />
       <StatCell label="Śr. polubień" value={fmt(sum?.avgLikes)} hint={sum?.medianLikes != null ? `mediana ${fmt(sum.medianLikes)}` : undefined} />
       <StatCell
         label="Częstotliwość"
-        value={sum?.cadenceDays != null ? `co ${sum.cadenceDays.toFixed(1)} d` : "—"}
+        value={sum?.cadenceDays != null ? `co ${fmtFixed(sum.cadenceDays, 1)} d` : "—"}
         hint={sum?.span ? `${fmtDate(sum.span.from)} – ${fmtDate(sum.span.to)}` : undefined}
       />
     </div>
@@ -194,7 +201,7 @@ export function ProfileHeader({ entry }: { entry: ProfileEntry }) {
             {data?.fetchedAt && (
               <span className="text-xs">
                 pobrano {new Date(data.fetchedAt).toLocaleTimeString("pl-PL")}
-                {data.ms != null ? ` w ${(data.ms / 1000).toFixed(2)} s` : ""}
+                {data.ms != null ? ` w ${fmtFixed(data.ms / 1000, 2)} s` : ""}
               </span>
             )}
           </div>

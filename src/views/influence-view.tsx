@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { analyze } from "@/lib/actions"
+import { fmt, fmtFixed } from "@/lib/analysis"
 import { centralities, communities, communityCount, INFLUENCE_HINT, INFLUENCE_LABEL, rankInfluential, type GraphModel, type Influence, type NodeInfluence } from "@/lib/graph"
 import { navigate, useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
@@ -96,12 +97,12 @@ export function InfluenceView() {
 
       <div className="grid grid-cols-2 border bg-card sm:grid-cols-4 xl:grid-cols-8">
         {[
-          ["Profile", analyzed.length],
-          ["Węzły", n],
-          ["Relacje", model.edges.length],
-          ["Gęstość", density.toFixed(4)],
-          ["Społeczności", comm],
-          ...INF_ORDER.map((k) => [INFLUENCE_LABEL[k], counts[k]] as const),
+          ["Profile", fmt(analyzed.length)],
+          ["Węzły", fmt(n)],
+          ["Relacje", fmt(model.edges.length)],
+          ["Gęstość", fmtFixed(density, 4)],
+          ["Społeczności", fmt(comm)],
+          ...INF_ORDER.map((k) => [INFLUENCE_LABEL[k], fmt(counts[k])] as const),
         ].map(([label, value]) => (
           <div key={label} className="flex flex-col gap-0.5 border-r border-b border-border/70 px-4 py-3 xl:border-b-0">
             <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">{label}</span>
@@ -118,7 +119,7 @@ export function InfluenceView() {
               <YAxis type="category" dataKey="name" width={130} tickLine={false} axisLine={false} interval={0} />
               <ChartTooltip
                 cursor={{ fill: "var(--muted)" }}
-                content={<ChartTooltipContent formatter={(v) => <span className="tnum font-medium">{Number(v).toFixed(4)}</span>} hideIndicator />}
+                content={<ChartTooltipContent formatter={(v) => <span className="tnum font-medium">{fmtFixed(Number(v), 4)}</span>} hideIndicator />}
               />
               <Bar dataKey="value" fill="var(--color-value)" radius={[0, 4, 4, 0]} maxBarSize={20} />
             </BarChart>
@@ -168,7 +169,7 @@ export function InfluenceView() {
                     </TableCell>
                     {COLS.map((c) => (
                       <TableCell key={c.key} className={cn("tnum text-right", sort === c.key && "font-semibold")}>
-                        {c.key === "sources" ? r.sources : r[c.key].toFixed(c.key === "score" ? 3 : 4)}
+                        {c.key === "sources" ? r.sources : fmtFixed(r[c.key], c.key === "score" ? 3 : 4)}
                       </TableCell>
                     ))}
                     <TableCell className="pr-4">
