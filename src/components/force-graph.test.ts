@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { buildQuad, integrate, MAX_STEP, repel, type SimNode } from "./force-graph"
+import { buildQuad, fitBounds, integrate, MAX_STEP, repel, zoomAnchored, type SimNode } from "./force-graph"
 
 /** Węzły ciasno wokół jednego punktu — jak nowe konta stawiane przy profilu źródłowym. */
 function cluster(count: number, spread: number): SimNode[] {
@@ -61,5 +61,71 @@ describe("symulacja grafu — stabilność", () => {
     integrate(n)
     expect(Number.isFinite(n.x) && Number.isFinite(n.y)).toBe(true)
     expect(Math.hypot(n.x, n.y)).toBeLessThan(100)
+  })
+})
+
+describe("fitBounds — domyślne dopasowanie widoku grafu", () => {
+  function node(x: number, y: number, kind: SimNode["kind"], shared: boolean): Pick<SimNode, "x" | "y" | "r" | "kind" | "shared"> {
+    return { x, y, r: 5, kind, shared }
+  }
+
+  it("pomija daleki odstający satelit, żeby wspólne konto w środku nie wypadło maleńkie", () => {
+    const nodes = [
+      node(0, 0, "analyzed", false),
+      node(10, 0, "account", true), // wspólne konto, blisko środka
+      node(-10, 0, "account", false),
+      node(5, 5, "account", false),
+      node(-5, -5, "account", false),
+      node(5, -5, "account", false),
+      node(-5, 5, "account", false),
+      node(8, 2, "account", false),
+      node(-8, -2, "account", false),
+      node(2, 8, "account", false),
+      node(5000, 5000, "account", false), // samotny satelit daleko od wszystkich
+    ]
+    const b = fitBounds(nodes)
+    expect(b.x1).toBeLessThan(100)
+    expect(b.y1).toBeLessThan(100)
+  })
+
+  it("nigdy nie pomija wspólnych kont ani analizowanych profili, nawet jeśli są daleko", () => {
+    const nodes = [
+      node(0, 0, "analyzed", false),
+      ...Array.from({ length: 9 }, (_, i) => node(i, i, "account", false)),
+      node(5000, 0, "account", true), // wspólne konto, ale daleko — musi zostać w widoku
+    ]
+    const b = fitBounds(nodes)
+    expect(b.x1).toBeGreaterThanOrEqual(5000)
+  })
+
+  it("dla małej liczby węzłów (typowy przypadek: kilka profili) nic nie jest odcinane", () => {
+    const nodes = [node(0, 0, "analyzed", false), node(50, 0, "account", true), node(-50, 0, "account", false)]
+    const b = fitBounds(nodes)
+    expect(b.x0).toBeLessThanOrEqual(-55)
+    expect(b.x1).toBeGreaterThanOrEqual(55)
+  })
+})
+
+describe("zoomAnchored — zoom kółkiem i uszczypnięciem dwoma palcami", () => {
+  it("kółko: punkt świata pod kursorem zostaje na miejscu, gdy kursor się nie rusza", () => {
+    const view = { x: 10, y: -20, k: 1.5 }
+    const anchor = { x: 120, y: 80 }
+    const worldBefore = { x: (anchor.x - view.x) / view.k, y: (anchor.y - view.y) / view.k }
+    const next = zoomAnchored(view, anchor, anchor, 3)
+    const worldAfter = { x: (anchor.x - next.x) / next.k, y: (anchor.y - next.y) / next.k }
+    expect(worldAfter.x).toBeCloseTo(worldBefore.x, 9)
+    expect(worldAfter.y).toBeCloseTo(worldBefore.y, 9)
+    expect(next.k).toBe(3)
+  })
+
+  it("uszczypnięcie: punkt świata pod starym środkiem gestu ląduje pod nowym środkiem (zoom + przesunięcie razem)", () => {
+    const view = { x: 0, y: 0, k: 1 }
+    const oldMid = { x: 100, y: 100 }
+    const newMid = { x: 140, y: 90 } // dwa palce się rozjeżdżają i przesuwają środek
+    const worldUnderOldMid = { x: (oldMid.x - view.x) / view.k, y: (oldMid.y - view.y) / view.k }
+    const next = zoomAnchored(view, oldMid, newMid, 2)
+    const worldNowUnderNewMid = { x: (newMid.x - next.x) / next.k, y: (newMid.y - next.y) / next.k }
+    expect(worldNowUnderNewMid.x).toBeCloseTo(worldUnderOldMid.x, 9)
+    expect(worldNowUnderNewMid.y).toBeCloseTo(worldUnderOldMid.y, 9)
   })
 })

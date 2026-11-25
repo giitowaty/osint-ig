@@ -194,6 +194,54 @@ export function integrate(n: Pick<SimNode, "x" | "y" | "vx" | "vy">) {
   }
 }
 
+/**
+ * Nowy widok (x, y, k) po zmianie powiększenia tak, by punkt świata, który był
+ * pod `oldAnchor` przy starym widoku, znalazł się pod `newAnchor` przy nowym
+ * powiększeniu `k`. Dla zoomu kółkiem oba punkty są te same (kursor nie się
+ * rusza); dla uszczypnięcia dwoma palcami różnią się — środek gestu może się
+ * jednocześnie przesuwać (zoom i przesunięcie w jednym geście).
+ */
+export function zoomAnchored(
+  view: { x: number; y: number; k: number },
+  oldAnchor: { x: number; y: number },
+  newAnchor: { x: number; y: number },
+  k: number,
+) {
+  return {
+    x: newAnchor.x - ((oldAnchor.x - view.x) * k) / view.k,
+    y: newAnchor.y - ((oldAnchor.y - view.y) * k) / view.k,
+    k,
+  }
+}
+
+/**
+ * Granice widoku do domyślnego dopasowania. Odstające, słabo powiązane konta
+ * (satelity) potrafią odjechać daleko od głównego skupiska i same rozciągają
+ * dopasowanie tak, że wspólne konta (najważniejsze) wypadają maleńkie na
+ * środku — więc przy liczeniu granic pomijamy 10% węzłów najdalszych od
+ * centroidu, ale nigdy analizowanych profili ani wspólnych kont: te mają
+ * zawsze zmieścić się w widoku.
+ */
+export function fitBounds(nodes: Pick<SimNode, "x" | "y" | "r" | "kind" | "shared">[]) {
+  const cx = nodes.reduce((a, n) => a + n.x, 0) / nodes.length
+  const cy = nodes.reduce((a, n) => a + n.y, 0) / nodes.length
+  const dists = nodes.map((n) => Math.hypot(n.x - cx, n.y - cy))
+  const sortedDists = [...dists].sort((a, b) => a - b)
+  const cutoff = sortedDists[Math.floor(sortedDists.length * 0.9)] ?? Infinity
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity
+  nodes.forEach((n, i) => {
+    if (dists[i] > cutoff && n.kind !== "analyzed" && !n.shared) return
+    x0 = Math.min(x0, n.x - n.r)
+    y0 = Math.min(y0, n.y - n.r)
+    x1 = Math.max(x1, n.x + n.r)
+    y1 = Math.max(y1, n.y + n.r)
+  })
+  return { x0, y0, x1, y1 }
+}
+
 /* ------------------------------ Komponent ----------------------------------- */
 
 export const ForceGraph = React.forwardRef<
@@ -220,6 +268,8 @@ export const ForceGraph = React.forwardRef<
     size: { w: 800, h: 600, dpr: 1 },
     hover: null as SimNode | null,
     drag: null as null | { node: SimNode | null; sx: number; sy: number; vx: number; vy: number; moved: boolean },
+    pointers: new Map<number, { x: number; y: number }>(),
+    pinch: null as null | { lastDist: number; lastMidX: number; lastMidY: number },
     palette: null as Palette | null,
     raf: 0,
     needsFit: true,
@@ -243,16 +293,7 @@ export const ForceGraph = React.forwardRef<
   const fit = React.useCallback(() => {
     const s = sim.current
     if (!s.nodes.length) return
-    let x0 = Infinity,
-      y0 = Infinity,
-      x1 = -Infinity,
-      y1 = -Infinity
-    for (const n of s.nodes) {
-      x0 = Math.min(x0, n.x - n.r)
-      y0 = Math.min(y0, n.y - n.r)
-      x1 = Math.max(x1, n.x + n.r)
-      y1 = Math.max(y1, n.y + n.r)
-    }
+    const { x0, y0, x1, y1 } = fitBounds(s.nodes)
     const pad = 48
     const k = Math.min(2.5, Math.max(0.05, Math.min((s.size.w - pad * 2) / (x1 - x0 || 1), (s.size.h - pad * 2) / (y1 - y0 || 1))))
     s.view = { k, x: s.size.w / 2 - ((x0 + x1) / 2) * k, y: s.size.h / 2 - ((y0 + y1) / 2) * k }
@@ -318,7 +359,14 @@ export const ForceGraph = React.forwardRef<
       const old = prev.get(n.id)
       const deg = degree.get(n.id) ?? 0
       const r =
-        n.kind === "analyzed" ? 9 + Math.min(10, Math.sqrt(deg)) : n.kind === "hashtag" ? 3.5 : Math.min(11, 3 + Math.sqrt(n.weight) * 1.6)
+        n.kind === "analyzed"
+          ? 9 + Math.min(10, Math.sqrt(deg))
+          : n.kind === "hashtag"
+            ? 3.5
+            // wspólne konta (≥2 profile) wyraźnie większe — to one są tu najważniejsze
+            : n.shared
+              ? Math.min(16, 6 + Math.sqrt(n.weight) * 2.2)
+              : Math.min(9, 3 + Math.sqrt(n.weight) * 1.3)
       if (old) return Object.assign(old, n, { r, degree: deg })
       // nowy węzeł: przy którymś z profili źródłowych, inaczej na okręgu
       const src =
@@ -491,7 +539,7 @@ export const ForceGraph = React.forwardRef<
         n === sel ||
         n === hover ||
         (focus && hood?.has(n.id)) ||
-        (n.shared && k > 0.7) ||
+        (n.shared && k > 0.4) ||
         k > 1.8 ||
         target?.labelAll
       if (!show || dim(n)) continue
@@ -596,15 +644,39 @@ export const ForceGraph = React.forwardRef<
 
   const onPointerDown = (e: React.PointerEvent) => {
     const { cx, cy } = local(e)
-    const node = pick(cx, cy)
     const s = sim.current
+    s.pointers.set(e.pointerId, { x: cx, y: cy })
+    ;(e.target as Element).setPointerCapture(e.pointerId)
+    if (s.pointers.size >= 2) {
+      // drugi palec: przechodzimy w uszczypnięcie (zoom), odpinamy ewentualne przeciąganie węzła
+      if (s.drag?.node) s.drag.node.fixed = false
+      s.drag = null
+      const [a, b] = [...s.pointers.values()]
+      s.pinch = { lastDist: Math.hypot(b.x - a.x, b.y - a.y) || 1, lastMidX: (a.x + b.x) / 2, lastMidY: (a.y + b.y) / 2 }
+      return
+    }
+    const node = pick(cx, cy)
     s.drag = { node, sx: cx, sy: cy, vx: s.view.x, vy: s.view.y, moved: false }
     if (node) node.fixed = true
-    ;(e.target as Element).setPointerCapture(e.pointerId)
   }
   const onPointerMove = (e: React.PointerEvent) => {
     const { cx, cy } = local(e)
     const s = sim.current
+    if (s.pointers.has(e.pointerId)) s.pointers.set(e.pointerId, { x: cx, y: cy })
+    if (s.pinch && s.pointers.size >= 2) {
+      const [a, b] = [...s.pointers.values()]
+      const dist = Math.hypot(b.x - a.x, b.y - a.y) || 1
+      const midX = (a.x + b.x) / 2
+      const midY = (a.y + b.y) / 2
+      const p = s.pinch
+      const k = Math.min(6, Math.max(0.05, s.view.k * (dist / p.lastDist)))
+      s.view = zoomAnchored(s.view, { x: p.lastMidX, y: p.lastMidY }, { x: midX, y: midY }, k)
+      p.lastDist = dist
+      p.lastMidX = midX
+      p.lastMidY = midY
+      kick(0)
+      return
+    }
     const d = s.drag
     if (d) {
       if (Math.hypot(cx - d.sx, cy - d.sy) > 3) d.moved = true
@@ -627,8 +699,10 @@ export const ForceGraph = React.forwardRef<
       kick(0)
     }
   }
-  const onPointerUp = (e: React.PointerEvent) => {
+  const endPointer = (e: React.PointerEvent) => {
     const s = sim.current
+    s.pointers.delete(e.pointerId)
+    if (s.pointers.size < 2) s.pinch = null
     const d = s.drag
     s.drag = null
     if (!d) return
@@ -636,6 +710,7 @@ export const ForceGraph = React.forwardRef<
     if (!d.moved) onSelectRef.current(d.node ? d.node.id : null)
     kick(0)
   }
+  const onPointerUp = endPointer
   React.useEffect(() => {
     const c = canvasRef.current
     if (!c) return
@@ -646,9 +721,7 @@ export const ForceGraph = React.forwardRef<
       const cy = e.clientY - r.top
       const s = sim.current
       const k = Math.min(6, Math.max(0.05, s.view.k * Math.exp(-e.deltaY * 0.0015)))
-      s.view.x = cx - ((cx - s.view.x) * k) / s.view.k
-      s.view.y = cy - ((cy - s.view.y) * k) / s.view.k
-      s.view.k = k
+      s.view = zoomAnchored(s.view, { x: cx, y: cy }, { x: cx, y: cy }, k)
       kick(0)
     }
     c.addEventListener("wheel", onWheel, { passive: false })
@@ -665,6 +738,7 @@ export const ForceGraph = React.forwardRef<
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
         onPointerLeave={() => {
           if (sim.current.hover) {
             sim.current.hover = null

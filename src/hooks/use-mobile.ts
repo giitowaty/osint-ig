@@ -17,3 +17,18 @@ export function useIsMobile() {
 
   return !!isMobile
 }
+
+/** Główne urządzenie wskazujące to dotyk (telefon/tablet) — nie o rozmiar ekranu, tylko o typ sterowania. */
+export function useCoarsePointer() {
+  const [coarse, setCoarse] = React.useState(false)
+
+  React.useEffect(() => {
+    const mql = window.matchMedia("(pointer: coarse)")
+    const onChange = () => setCoarse(mql.matches)
+    mql.addEventListener("change", onChange)
+    onChange()
+    return () => mql.removeEventListener("change", onChange)
+  }, [])
+
+  return coarse
+}
