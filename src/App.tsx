@@ -1,5 +1,6 @@
 import * as React from "react"
-import { MoonIcon, PanelBottomCloseIcon, PanelBottomOpenIcon, SunIcon, XIcon } from "lucide-react"
+import { MoonIcon, PanelBottomCloseIcon, PanelBottomOpenIcon, SearchIcon, SunIcon, XIcon } from "lucide-react"
+import { useDefaultLayout } from "react-resizable-panels"
 
 import { JobsList, LogStream } from "@/components/activity"
 import { AppSidebar } from "@/components/app-sidebar"
@@ -160,6 +161,9 @@ function TopBar({ onCommand }: { onCommand: () => void }) {
       <Button variant="outline" size="xs" onClick={onCommand} className="hidden gap-2 sm:inline-flex">
         Szukaj <Kbd>Ctrl K</Kbd>
       </Button>
+      <Button variant="outline" size="icon-sm" onClick={onCommand} className="sm:hidden" aria-label="Analizuj kolejny profil">
+        <SearchIcon />
+      </Button>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -229,6 +233,10 @@ function CurrentView() {
 
 export default function App() {
   const [cmdOpen, setCmdOpen] = React.useState(false)
+  // Pamiętaj wysokość panelu „Na żywo” między sesjami — domyślne 22% bywa za
+  // niskie dla długich logów, ale jeśli kto przesunie uchwyt, nie ma wracać
+  // do tego samego ucinającego rozmiaru po każdym starcie.
+  const { defaultLayout: dockLayout, onLayoutChanged: onDockLayoutChanged } = useDefaultLayout({ id: "osint-main-split" })
   const dockOpen = useStore((s) => s.dockOpen)
   const view = useStore((s) => s.view)
   const active = useStore((s) => s.active)
@@ -272,12 +280,17 @@ export default function App() {
         <TopBar onCommand={() => setCmdOpen(true)} />
         <div className="min-h-0 flex-1">
           {dockOpen && view !== "activity" ? (
-            <ResizablePanelGroup orientation="vertical" id="osint-main-split">
-              <ResizablePanel defaultSize="70%" minSize="30%">
+            <ResizablePanelGroup
+              orientation="vertical"
+              id="osint-main-split"
+              defaultLayout={dockLayout}
+              onLayoutChanged={onDockLayoutChanged}
+            >
+              <ResizablePanel id="main" defaultSize="78%" minSize="30%">
                 {main}
               </ResizablePanel>
               <ResizableHandle withHandle />
-              <ResizablePanel defaultSize="30%" minSize="12%" maxSize="70%">
+              <ResizablePanel id="dock" defaultSize="22%" minSize="12%" maxSize="70%">
                 <ErrorBoundary scope="Panel aktywności">
                   <Dock />
                 </ErrorBoundary>
