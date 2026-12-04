@@ -1,11 +1,10 @@
 /* Zakładka emulatora: harmonogram, słownik „imię → nick” i oś czasu polubień. */
 
 import * as React from "react"
-import { BookUserIcon, CalendarClockIcon, PlayIcon, SaveIcon, Trash2Icon } from "lucide-react"
+import { BookUserIcon, CalendarClockIcon, ExternalLinkIcon, MessageCircleIcon, PlayIcon, SaveIcon, Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
 
 import { Panel } from "@/components/profile-parts"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -16,12 +15,11 @@ import {
   clearDirectory,
   fetchDirectory,
   fetchSchedule,
-  groupByFriend,
-  personKey,
-  personLabel,
   runScheduleNow,
   saveSchedule,
   setAlias,
+  setLink,
+  type EmuActivity,
   type EmuDirectory,
   type EmuItem,
   type EmuSchedule,
@@ -188,6 +186,10 @@ export function SchedulePanel({ status }: { status: EmuStatus | null }) {
           <label className="flex items-center gap-2">
             <Switch checked={draft.copyLinks} onCheckedChange={(v) => set("copyLinks", v)} />
             Kopiuj linki do rolek
+          </label>
+          <label className="flex items-center gap-2">
+            <Switch checked={draft.readComments ?? true} onCheckedChange={(v) => set("readComments", v)} />
+            Czytaj komentarze znajomych pod rolkami
           </label>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -410,34 +412,174 @@ function Heatmap({ dates }: { dates: string[] }) {
   )
 }
 
-export function Timeline({ items }: { items: EmuItem[] }) {
-  const people = React.useMemo(() => groupByFriend(items), [items])
+/* ------------------------------ Wiersz aktywności ------------------------------ */
+
+export function Ext({ url, children }: { url: string; children?: React.ReactNode }) {
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer noopener"
+      onClick={(e) => {
+        e.preventDefault()
+        void openExternal(url)
+      }}
+      className="inline-flex min-w-0 items-center gap-1 underline-offset-2 hover:underline"
+      title={url}
+    >
+      <span className="truncate">{children ?? url.replace(/^https:\/\/www\./, "")}</span>
+      <ExternalLinkIcon className="size-3 shrink-0 opacity-60" />
+    </a>
+  )
+}
+
+export function LinkCell({ item, onSaved }: { item: { reelKey: string; link: string; owner: string }; onSaved: () => void }) {
+  const [edit, setEdit] = React.useState(false)
+  const [v, setV] = React.useState("")
+  if (item.link) return <Ext url={item.link} />
+  if (!edit)
+    return (
+      <button className="text-muted-foreground underline decoration-dotted" onClick={() => setEdit(true)}>
+        brak linku — wklej
+      </button>
+    )
+  return (
+    <form
+      className="flex gap-1"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        try {
+          await setLink(item.reelKey, v.trim())
+          setEdit(false)
+          onSaved()
+        } catch (err) {
+          toast.error(String(err instanceof Error ? err.message : err))
+        }
+      }}
+    >
+      <Input autoFocus value={v} onChange={(e) => setV(e.target.value)} placeholder="https://www.instagram.com/reel/…" className="h-6 w-56 text-xs" />
+      <Button size="xs" type="submit">
+        OK
+      </Button>
+    </form>
+  )
+}
+
+
+const VERB: Record<string, string> = {
+  polubił: "polubił(a)",
+  udostępnił: "udostępnił(a)",
+  skomentował: "skomentował(a)",
+  wysłał: "wysłał(a)",
+  inne: "zareagował(a)",
+}
+const VERB_CLS: Record<string, string> = { polubił: "text-status-bad", udostępnił: "text-status-good", skomentował: "text-status-warn" }
+
+const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString()
+const span = (from: string | null, to: string) =>
+  from ? `między ${sameDay(from, to) ? fmtT(from) : fmtDT(from)} a ${fmtT(to)}` : `najpóźniej ${fmtT(to)}`
+
+/**
+ * Jedno zdanie o osobie i rolce, np.:
+ * „19:46 · @ola_n polubił(a) rolkę @autor1 [link] (między 18:50 a 19:46) · skomentował(a) 19:32: „treść””.
+ */
+export function ActivityLine({ row, showPerson = true, showReel = true, showTime = true, onLinkSaved }: {
+  row: EmuActivity
+  showPerson?: boolean
+  showReel?: boolean
+  showTime?: boolean
+  onLinkSaved: () => void
+}) {
+  const acts = row.actions.filter((a, i, arr) => arr.findIndex((x) => x.action === a.action) === i)
+  const commentedOnScreen = acts.some((a) => a.action === "skomentował")
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5 text-xs">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+        {showTime && <span className="tnum w-11 shrink-0 font-semibold">{fmtT(row.time)}</span>}
+        {showPerson && (
+          <span className="font-semibold" title={row.names.join(", ")}>
+            {row.names.length && row.names[0] !== row.username ? `${row.names[0]} ` : ""}
+            {row.username ? <span className={row.names[0] !== row.username ? "font-normal text-muted-foreground" : ""}>{row.names[0] !== row.username && row.names.length ? `(@${row.username})` : `@${row.username}`}</span> : <span className="text-status-warn">?</span>}
+          </span>
+        )}
+        {acts.length ? (
+          acts.map((a, i) => (
+            <span key={a.action}>
+              {i > 0 && <span className="text-muted-foreground">i </span>}
+              <span className={cn("font-medium", VERB_CLS[a.action])}>{VERB[a.action] ?? a.action}</span>
+            </span>
+          ))
+        ) : (
+          <span className={cn("font-medium", VERB_CLS.skomentował)}>skomentował(a)</span>
+        )}
+        {showReel && (
+          <>
+            <span>rolkę @{row.owner || "?"}</span>
+            <LinkCell item={row} onSaved={onLinkSaved} />
+          </>
+        )}
+      </div>
+      <div className={cn("flex flex-col gap-0.5 text-muted-foreground", showTime && "pl-[3.1rem]")}>
+        {acts.map((a) => (
+          <span key={a.action} title={`zauważone ${fmtDT(a.seenAt)}${a.sightings > 1 ? `, widziane w ${a.sightings} przeglądach` : ""}`}>
+            {VERB[a.action] ?? a.action} {span(a.likedAfter, a.seenAt)}
+            {!sameDay(a.seenAt, new Date().toISOString()) && ` (${new Date(a.seenAt).toLocaleDateString("pl-PL")})`}
+            {a.sightings > 1 && ` · ×${a.sightings}`}
+          </span>
+        ))}
+        {row.comments.map((c, i) => (
+          <span key={i} className="text-foreground">
+            <MessageCircleIcon className="mr-1 inline size-3 align-[-2px] text-status-warn" />
+            komentarz{c.at ? ` ${c.approx ? "ok. " : ""}${sameDay(c.at, row.time) ? fmtT(c.at) : fmtDT(c.at)}` : ""}:{" "}
+            <q className="italic">{c.text}</q>
+            {c.approx && <span className="text-muted-foreground" title="Godzina wyliczona z „2 godz.” na ekranie — „Uzupełnij komentarze” poda dokładną"> ≈</span>}
+          </span>
+        ))}
+        {commentedOnScreen && !row.comments.length && (
+          <span title="IG pokazał, że skomentował(a), ale treści nie znaleziono — włącz czytanie komentarzy albo użyj „Uzupełnij komentarze”">
+            komentarz: <i>treść nieznana</i>
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* ------------------------------------ Oś czasu ------------------------------------ */
+
+export function Timeline({ rows, onLinkSaved }: { rows: EmuActivity[]; onLinkSaved: () => void }) {
+  const people = React.useMemo(() => {
+    const m = new Map<string, { key: string; label: string; n: number }>()
+    for (const r of rows) {
+      const k = r.username || r.label
+      const e = m.get(k) ?? { key: k, label: r.username ? `@${r.username}${r.names[0] && r.names[0] !== r.username ? ` (${r.names[0]})` : ""}` : r.label, n: 0 }
+      e.n++
+      m.set(k, e)
+    }
+    return [...m.values()].sort((a, b) => b.n - a.n)
+  }, [rows])
   const [who, setWho] = React.useState("")
   const now = useNow(true, 60000)
-  const shown = React.useMemo(
-    () => (who ? items.filter((i) => personKey(i) === who) : items).slice().sort((a, b) => b.seenAt.localeCompare(a.seenAt)),
-    [items, who]
-  )
+  const shown = React.useMemo(() => (who ? rows.filter((r) => (r.username || r.label) === who) : rows), [rows, who])
   const days = React.useMemo(() => {
-    const m = new Map<string, EmuItem[]>()
-    for (const i of shown) {
-      const d = new Date(i.seenAt).toLocaleDateString("pl-PL", { weekday: "long", day: "numeric", month: "long", year: "numeric" })
-      m.set(d, [...(m.get(d) ?? []), i])
+    const m = new Map<string, EmuActivity[]>()
+    for (const r of shown) {
+      const d = new Date(r.time).toLocaleDateString("pl-PL", { weekday: "long", day: "numeric", month: "long", year: "numeric" })
+      m.set(d, [...(m.get(d) ?? []), r])
     }
     return [...m.entries()]
   }, [shown])
   const daily = React.useMemo(() => {
     const out: { day: string; n: number }[] = []
     for (let k = 29; k >= 0; k--) {
-      const d = new Date(now - k * 86400000)
-      const key = d.toLocaleDateString("sv-SE")
-      out.push({ day: key, n: shown.filter((i) => new Date(i.seenAt).toLocaleDateString("sv-SE") === key).length })
+      const key = new Date(now - k * 86400000).toLocaleDateString("sv-SE")
+      out.push({ day: key, n: shown.filter((r) => new Date(r.time).toLocaleDateString("sv-SE") === key).length })
     }
     return out
   }, [shown, now])
   const maxDay = Math.max(1, ...daily.map((d) => d.n))
 
-  if (!items.length) return <p className="py-6 text-center text-sm text-muted-foreground">Brak wyników — uruchom przeglądanie lub harmonogram.</p>
+  if (!rows.length) return <p className="py-6 text-center text-sm text-muted-foreground">Brak wyników — uruchom przeglądanie lub harmonogram.</p>
 
   return (
     <div className="flex flex-col gap-4 pt-2">
@@ -448,13 +590,13 @@ export function Timeline({ items }: { items: EmuItem[] }) {
             <option value="">wszyscy znajomi ({people.length})</option>
             {people.map((p) => (
               <option key={p.key} value={p.key}>
-                {p.label} ({p.entries.length})
+                {p.label} ({p.n})
               </option>
             ))}
           </select>
         </label>
         <span className="text-muted-foreground">
-          Czas polubienia znamy z dokładnością do odstępu między przeglądami — im częstszy harmonogram, tym dokładniej.
+          Godzina komentarza jest dokładna (≈ = z ekranu). Godziny polubienia Instagram nie podaje — widać przedział między przeglądami.
         </span>
       </div>
 
@@ -463,53 +605,27 @@ export function Timeline({ items }: { items: EmuItem[] }) {
           <p className="mb-1 text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">Ostatnie 30 dni</p>
           <div className="flex h-24 items-end gap-0.5">
             {daily.map((d) => (
-              <span
-                key={d.day}
-                title={`${d.day}: ${d.n}`}
-                className="flex-1 bg-status-bad/70"
-                style={{ height: `${(d.n / maxDay) * 100}%`, minHeight: d.n ? 2 : 0 }}
-              />
+              <span key={d.day} title={`${d.day}: ${d.n}`} className="flex-1 bg-status-bad/70" style={{ height: `${(d.n / maxDay) * 100}%`, minHeight: d.n ? 2 : 0 }} />
             ))}
           </div>
         </div>
         <div>
-          <p className="mb-1 text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">Dzień tygodnia × godzina (kiedy zauważono)</p>
-          <Heatmap dates={shown.map((i) => i.seenAt)} />
+          <p className="mb-1 text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">Dzień tygodnia × godzina</p>
+          <Heatmap dates={shown.map((r) => r.time)} />
         </div>
       </div>
 
       <ol className="flex flex-col gap-3">
         {days.map(([day, list]) => (
           <li key={day}>
-            <p className="sticky top-0 bg-card py-1 text-xs font-semibold capitalize">
+            <p className="sticky top-0 z-10 bg-card py-1 text-xs font-semibold capitalize">
               {day} <span className="font-normal text-muted-foreground">· {list.length}</span>
             </p>
-            <ul className="ml-1 flex flex-col border-l pl-3 text-xs">
-              {list.map((i) => (
-                <li key={i.id} className="relative flex flex-wrap items-center gap-x-2 py-1">
-                  <span className="absolute top-2.5 -left-[17px] size-2 rounded-full bg-status-bad" />
-                  <span className="tnum min-w-28 shrink-0 text-muted-foreground" title={i.likedAfter ? `polubione między ${fmtDT(i.likedAfter)} a ${fmtDT(i.seenAt)}` : `polubione najpóźniej ${fmtDT(i.seenAt)}`}>
-                    {i.likedAfter ? `${new Date(i.likedAfter).toDateString() === new Date(i.seenAt).toDateString() ? fmtT(i.likedAfter) : fmtDT(i.likedAfter)}–${fmtT(i.seenAt)}` : `do ${fmtT(i.seenAt)}`}
-                  </span>
-                  {!who && (
-                    <button className="font-semibold hover:underline" onClick={() => setWho(personKey(i))}>
-                      {personLabel(i)}
-                    </button>
-                  )}
-                  <span>{i.action}</span>
-                  <span>rolkę @{i.owner || "?"}</span>
-                  {i.link ? (
-                    <button className="underline-offset-2 hover:underline" onClick={() => void openExternal(i.link)}>
-                      {i.link.replace(/^https:\/\/www\./, "")}
-                    </button>
-                  ) : (
-                    <span className="text-muted-foreground">bez linku</span>
-                  )}
-                  {(i.sightings ?? 1) > 1 && (
-                    <Badge variant="secondary" className="px-1 text-[10px]" title={`widziane w ${i.sightings} przeglądach, ostatnio ${fmtDT(i.lastSeenAt)}`}>
-                      ×{i.sightings}
-                    </Badge>
-                  )}
+            <ul className="ml-1 flex flex-col gap-2 border-l pl-3">
+              {list.map((r) => (
+                <li key={r.key} className="relative">
+                  <span className="absolute top-1.5 -left-[17px] size-2 rounded-full bg-status-bad" />
+                  <ActivityLine row={r} showPerson={!who} onLinkSaved={onLinkSaved} />
                 </li>
               ))}
             </ul>

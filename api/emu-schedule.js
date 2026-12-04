@@ -36,6 +36,8 @@ const DEFAULTS = {
   maxWait: 11,
   openTab: true,
   copyLinks: true,
+  readComments: true,
+  commentPages: 2,
   dailyMaxReels: 300,
 };
 
@@ -80,6 +82,8 @@ function configure(input) {
     maxWait: int(input.maxWait, 3, 120, c.maxWait),
     openTab: bool(input.openTab, c.openTab),
     copyLinks: bool(input.copyLinks, c.copyLinks),
+    readComments: bool(input.readComments, c.readComments ?? true),
+    commentPages: int(input.commentPages, 1, 6, c.commentPages ?? 2),
     dailyMaxReels: int(input.dailyMaxReels, 1, 5000, c.dailyMaxReels),
   };
   if (next.maxWait <= next.minWait) next.maxWait = next.minWait + 1;
@@ -131,7 +135,7 @@ async function runOnce(reason) {
     entry.device = serial;
 
     state.phase = "przeglądanie";
-    android.start({ serial, max: Math.min(c.max, left), openTab: c.openTab, copyLinks: c.copyLinks, minWait: c.minWait * 1000, maxWait: c.maxWait * 1000 });
+    android.start({ serial, max: Math.min(c.max, left), openTab: c.openTab, copyLinks: c.copyLinks, readComments: c.readComments, commentPages: c.commentPages, minWait: c.minWait * 1000, maxWait: c.maxWait * 1000 });
     await android.waitIdle();
     const r = android.status();
     Object.assign(entry, { scanned: r.scanned, found: r.found, withFriends: r.withFriends, stopReason: r.stopReason, error: r.error });

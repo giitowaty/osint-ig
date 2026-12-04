@@ -1,8 +1,8 @@
 import * as React from "react"
 import {
   DownloadIcon,
-  ExternalLinkIcon,
   LinkIcon,
+  MessageCircleIcon,
   MonitorSmartphoneIcon,
   PlayIcon,
   RefreshCwIcon,
@@ -14,7 +14,6 @@ import { toast } from "sonner"
 
 import { PageBody, Panel } from "@/components/profile-parts"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -27,79 +26,25 @@ import {
   emuGet,
   fetchItems,
   fillMissingLinks,
-  groupByFriend,
   groupByReel,
-  itemsCsv,
   launchAvd,
-  setLink,
   startRun,
   stopRun,
+  activityCsv,
+  activityRows,
+  fetchComments,
+  fetchCommentsFromSession,
+  type EmuActivity,
+  type EmuComments,
   type EmuDiagnosis,
   type EmuItem,
   type EmuStatus,
 } from "@/lib/emulator"
 import { downloadText } from "@/lib/exporters"
-import { NamesPanel, SchedulePanel, Timeline } from "@/views/emulator-extras"
-import { openExternal } from "@/lib/runtime"
+import { ActivityLine, Ext, LinkCell, NamesPanel, SchedulePanel, Timeline } from "@/views/emulator-extras"
 import { navigate, useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
 
-const ACTION_CLS: Record<string, string> = {
-  polubił: "text-status-bad",
-  udostępnił: "text-status-good",
-  skomentował: "text-status-warn",
-}
-
-function Ext({ url, children }: { url: string; children?: React.ReactNode }) {
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer noopener"
-      onClick={(e) => {
-        e.preventDefault()
-        void openExternal(url)
-      }}
-      className="inline-flex min-w-0 items-center gap-1 underline-offset-2 hover:underline"
-      title={url}
-    >
-      <span className="truncate">{children ?? url.replace(/^https:\/\/www\./, "")}</span>
-      <ExternalLinkIcon className="size-3 shrink-0 opacity-60" />
-    </a>
-  )
-}
-
-function LinkCell({ item, onSaved }: { item: { reelKey: string; link: string; owner: string }; onSaved: () => void }) {
-  const [edit, setEdit] = React.useState(false)
-  const [v, setV] = React.useState("")
-  if (item.link) return <Ext url={item.link} />
-  if (!edit)
-    return (
-      <button className="text-muted-foreground underline decoration-dotted" onClick={() => setEdit(true)}>
-        brak linku — wklej
-      </button>
-    )
-  return (
-    <form
-      className="flex gap-1"
-      onSubmit={async (e) => {
-        e.preventDefault()
-        try {
-          await setLink(item.reelKey, v.trim())
-          setEdit(false)
-          onSaved()
-        } catch (err) {
-          toast.error(String(err instanceof Error ? err.message : err))
-        }
-      }}
-    >
-      <Input autoFocus value={v} onChange={(e) => setV(e.target.value)} placeholder="https://www.instagram.com/reel/…" className="h-6 w-56 text-xs" />
-      <Button size="xs" type="submit">
-        OK
-      </Button>
-    </form>
-  )
-}
 
 /* --------------------------------- Urządzenie --------------------------------- */
 
@@ -249,6 +194,8 @@ function RunPanel({ status, serial, onChanged }: { status: EmuStatus | null; ser
   const [maxWait, setMaxWait] = React.useState(11)
   const [openTab, setOpenTab] = React.useState(true)
   const [copyLinks, setCopyLinks] = React.useState(true)
+  const [readComments, setReadComments] = React.useState(true)
+  const [commentPages, setCommentPages] = React.useState(2)
   const num = (v: string, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number(v) || lo))
 
   return (
@@ -276,6 +223,12 @@ function RunPanel({ status, serial, onChanged }: { status: EmuStatus | null; ser
           <Switch checked={copyLinks} onCheckedChange={setCopyLinks} />
           Kopiuj link do rolki (Udostępnij → Kopiuj link; wymaga wspólnego schowka emulatora z komputerem)
         </label>
+        <label className="flex flex-wrap items-center gap-2 text-xs">
+          <Switch checked={readComments} onCheckedChange={setReadComments} />
+          Czytaj komentarze znajomych pod rolką (otwiera komentarze, przewija
+          <Input type="number" min={1} max={6} value={commentPages} onChange={(e) => setCommentPages(num(e.target.value, 1, 6))} className="h-6 w-12 text-xs" />
+          ekr.)
+        </label>
         <div className="flex flex-wrap items-center gap-2">
           {run?.running ? (
             <Button size="sm" variant="outline" onClick={() => void stopRun().then(onChanged)}>
@@ -288,7 +241,7 @@ function RunPanel({ status, serial, onChanged }: { status: EmuStatus | null; ser
               disabled={!serial}
               onClick={async () => {
                 try {
-                  await startRun({ serial, max, openTab, copyLinks, minWait, maxWait: Math.max(maxWait, minWait + 1) })
+                  await startRun({ serial, max, openTab, copyLinks, readComments, commentPages, minWait, maxWait: Math.max(maxWait, minWait + 1) })
                   onChanged()
                 } catch (e) {
                   toast.error(e instanceof Error ? e.message : String(e))
@@ -326,22 +279,37 @@ function RunPanel({ status, serial, onChanged }: { status: EmuStatus | null; ser
 
 /* -------------------------------------- Wyniki -------------------------------------- */
 
-function Results({ items, reload }: { items: EmuItem[]; reload: () => void }) {
+function Results({ items, comments, reload }: { items: EmuItem[]; comments: EmuComments; reload: () => void }) {
   const base = useApiBase()
   const cookie = useStore((s) => s.session.cookie)
   const [filter, setFilter] = React.useState("")
   const [filling, setFilling] = React.useState(false)
+  const [fetchingComments, setFetchingComments] = React.useState(false)
+  const rowsAll = React.useMemo(() => activityRows(items, comments), [items, comments])
   const q = filter.trim().toLowerCase().replace(/^@/, "")
-  const shown = q ? items.filter((i) => i.actor.toLowerCase().includes(q) || (i.username ?? "").includes(q) || i.owner.includes(q) || i.caption.toLowerCase().includes(q)) : items
-  const friends = groupByFriend(shown)
-  const reels = groupByReel(shown)
+  const rows = q
+    ? rowsAll.filter((r) => r.username.includes(q) || r.names.some((n) => n.toLowerCase().includes(q)) || r.owner.includes(q) ||
+        r.caption.toLowerCase().includes(q) || r.comments.some((c) => c.text.toLowerCase().includes(q)))
+    : rowsAll
+  const byPerson = React.useMemo(() => {
+    const m = new Map<string, EmuActivity[]>()
+    for (const r of rows) m.set(r.username || r.label, [...(m.get(r.username || r.label) ?? []), r])
+    return [...m.entries()].sort((a, b) => b[1].length - a[1].length)
+  }, [rows])
+  const byReel = React.useMemo(() => {
+    const m = new Map<string, EmuActivity[]>()
+    for (const r of rows) m.set(r.reelKey, [...(m.get(r.reelKey) ?? []), r])
+    return [...m.values()]
+  }, [rows])
   const missing = groupByReel(items).filter((r) => !r.link).length
+  const withLink = groupByReel(items).length - missing
+  const commentCount = rowsAll.reduce((n, r) => n + r.comments.length, 0)
   const stamp = new Date().toISOString().slice(0, 10)
 
   return (
     <Panel
-      title="Co polubili znajomi"
-      description={`${groupByFriend(items).length} znajomych · ${groupByReel(items).length} rolek · ${items.length} wpisów${missing ? ` · ${missing} rolek bez linku` : ""}`}
+      title="Co robili znajomi"
+      description={`${byPerson.length} znajomych · ${byReel.length} rolek · ${commentCount} komentarzy${missing ? ` · ${missing} rolek bez linku` : ""}`}
       action={
         <div className="flex flex-wrap gap-1">
           {missing > 0 && (
@@ -362,15 +330,33 @@ function Results({ items, reload }: { items: EmuItem[]; reload: () => void }) {
               Uzupełnij linki
             </Button>
           )}
-          <Button size="xs" variant="outline" disabled={!items.length} onClick={() => downloadText(`znajomi-rolki-${stamp}.csv`, itemsCsv(items), "text/csv")}>
+          {withLink > 0 && (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={fetchingComments}
+              title={cookie ? "Pobiera komentarze pod rolkami (sesja IG) — dokładna godzina i treść" : "Wymaga sesji IG"}
+              onClick={async () => {
+                if (!cookie) return navigate("session")
+                setFetchingComments(true)
+                await fetchCommentsFromSession(items)
+                setFetchingComments(false)
+                reload()
+              }}
+            >
+              {fetchingComments ? <Spinner data-icon="inline-start" /> : <MessageCircleIcon data-icon="inline-start" />}
+              Uzupełnij komentarze
+            </Button>
+          )}
+          <Button size="xs" variant="outline" disabled={!rowsAll.length} onClick={() => downloadText(`znajomi-rolki-${stamp}.csv`, activityCsv(rowsAll), "text/csv")}>
             <DownloadIcon data-icon="inline-start" />
             CSV
           </Button>
           <Button
             size="xs"
             variant="outline"
-            disabled={!items.length}
-            onClick={() => downloadText(`znajomi-rolki-${stamp}.json`, JSON.stringify({ exportedAt: new Date().toISOString(), byFriend: groupByFriend(items), reels: groupByReel(items) }, null, 2), "application/json")}
+            disabled={!rowsAll.length}
+            onClick={() => downloadText(`znajomi-rolki-${stamp}.json`, JSON.stringify({ exportedAt: new Date().toISOString(), activity: rowsAll }, null, 2), "application/json")}
           >
             JSON
           </Button>
@@ -379,7 +365,7 @@ function Results({ items, reload }: { items: EmuItem[]; reload: () => void }) {
             variant="ghost"
             disabled={!items.length}
             onClick={async () => {
-              if (!confirm("Usunąć wszystkie wyniki i zrzuty ekranu z emulatora?")) return
+              if (!confirm("Usunąć wszystkie wyniki, komentarze i zrzuty ekranu z emulatora?")) return
               await clearItems()
               reload()
             }}
@@ -390,87 +376,86 @@ function Results({ items, reload }: { items: EmuItem[]; reload: () => void }) {
         </div>
       }
     >
-      <Tabs defaultValue="friend">
+      <Tabs defaultValue="timeline">
         <div className="flex flex-wrap items-center gap-2">
           <TabsList>
-            <TabsTrigger value="friend">Wg znajomego</TabsTrigger>
             <TabsTrigger value="timeline">Oś czasu</TabsTrigger>
+            <TabsTrigger value="friend">Wg znajomego</TabsTrigger>
             <TabsTrigger value="reel">Wg rolki</TabsTrigger>
           </TabsList>
-          <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filtruj: znajomy, autor, opis…" className="ml-auto h-8 w-64 text-xs" />
+          <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filtruj: znajomy, autor, opis, komentarz…" className="ml-auto h-8 w-64 text-xs" />
         </div>
 
+        <TabsContent value="timeline">
+          <Timeline rows={rows} onLinkSaved={reload} />
+        </TabsContent>
+
         <TabsContent value="friend">
-          {!friends.length ? (
+          {!byPerson.length ? (
             <p className="py-6 text-center text-sm text-muted-foreground">Brak wyników — uruchom przeglądanie.</p>
           ) : (
             <ul className="divide-y">
-              {friends.map((f) => (
-                <li key={f.key} className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:gap-4">
-                  <div className="flex w-52 shrink-0 flex-col">
-                    <div className="flex items-baseline gap-2">
-                      {f.username ? (
-                        <Ext url={`https://www.instagram.com/${f.username}/`}>@{f.username}</Ext>
-                      ) : (
-                        <span className="font-semibold" title="Nie rozpoznano nicku — przypisz go w panelu „Imiona → nicki”">
-                          {f.label} <span className="text-status-warn">?</span>
-                        </span>
+              {byPerson.map(([key, list]) => {
+                const p = list[0]
+                return (
+                  <li key={key} className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:gap-4">
+                    <div className="flex w-52 shrink-0 flex-col">
+                      <div className="flex items-baseline gap-2">
+                        {p.username ? (
+                          <Ext url={`https://www.instagram.com/${p.username}/`}>@{p.username}</Ext>
+                        ) : (
+                          <span className="font-semibold" title="Nie rozpoznano nicku — przypisz go w panelu „Imiona → nicki”">
+                            {p.label} <span className="text-status-warn">?</span>
+                          </span>
+                        )}
+                        <span className="tnum text-xs text-muted-foreground">{list.length}</span>
+                      </div>
+                      {p.names.some((n) => n !== p.username) && (
+                        <span className="truncate text-[11px] text-muted-foreground">{p.names.filter((n) => n !== p.username).join(", ")}</span>
                       )}
-                      <span className="tnum text-xs text-muted-foreground">{f.entries.length}</span>
                     </div>
-                    {f.names.some((n) => n !== f.username) && (
-                      <span className="truncate text-[11px] text-muted-foreground" title="Jak IG podpisał tę osobę na ekranie">
-                        {f.names.filter((n) => n !== f.username).join(", ")}
-                      </span>
-                    )}
-                  </div>
-                  <ul className="flex min-w-0 flex-1 flex-col gap-1 text-xs">
-                    {f.entries.map((e) => (
-                      <li key={e.id} className="flex min-w-0 flex-wrap items-center gap-x-2">
-                        <span className={cn("font-semibold", ACTION_CLS[e.action])}>{e.action}</span>
-                        <span>rolkę @{e.owner || "?"}</span>
-                        <LinkCell item={e} onSaved={reload} />
-                        <span className="text-muted-foreground">{new Date(e.seenAt).toLocaleString("pl-PL")}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ))}
+                    <ul className="flex min-w-0 flex-1 flex-col gap-1.5">
+                      {list.map((r) => (
+                        <li key={r.key}>
+                          <ActivityLine row={r} showPerson={false} onLinkSaved={reload} />
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                )
+              })}
             </ul>
           )}
         </TabsContent>
 
-        <TabsContent value="timeline">
-          <Timeline items={shown} />
-        </TabsContent>
-
         <TabsContent value="reel">
           <ul className="divide-y">
-            {reels.map((r) => (
-              <li key={r.reelKey} className="flex gap-3 py-2.5">
-                {base !== null && r.shot && (
-                  <a href={`${base}/api/emu/shot?id=${r.shot}`} target="_blank" rel="noreferrer" className="shrink-0">
-                    <img src={`${base}/api/emu/shot?id=${r.shot}`} alt="Zrzut ekranu rolki" loading="lazy" className="h-28 w-14 border object-cover" />
-                  </a>
-                )}
-                <div className="flex min-w-0 flex-1 flex-col gap-1 text-xs">
-                  <div className="flex flex-wrap items-center gap-x-3">
-                    <span className="font-semibold">@{r.owner || "?"}</span>
-                    <LinkCell item={r} onSaved={reload} />
-                    <span className="text-muted-foreground">{new Date(r.seenAt).toLocaleString("pl-PL")}</span>
+            {byReel.map((list) => {
+              const r = list[0]
+              return (
+                <li key={r.reelKey} className="flex gap-3 py-2.5">
+                  {base !== null && r.shot && (
+                    <a href={`${base}/api/emu/shot?id=${r.shot}`} target="_blank" rel="noreferrer" className="shrink-0">
+                      <img src={`${base}/api/emu/shot?id=${r.shot}`} alt="Zrzut ekranu rolki" loading="lazy" className="h-28 w-14 border object-cover" />
+                    </a>
+                  )}
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-x-3">
+                      <span className="font-semibold">Rolka @{r.owner || "?"}</span>
+                      <LinkCell item={r} onSaved={reload} />
+                    </div>
+                    {r.caption && <p className="line-clamp-2 text-muted-foreground">{r.caption}</p>}
+                    <ul className="flex flex-col gap-1.5">
+                      {list.map((x) => (
+                        <li key={x.key}>
+                          <ActivityLine row={x} showReel={false} onLinkSaved={reload} />
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                  {r.caption && <p className="line-clamp-2 text-muted-foreground">{r.caption}</p>}
-                  <div className="flex flex-wrap gap-1.5">
-                    {r.people.map((p, i) => (
-                      <Badge key={i} variant="outline" className="text-[11px]">
-                        {p.username ? `@${p.username}` : p.actor} <span className={ACTION_CLS[p.action]}>{p.action}</span>
-                        {p.others ? ` +${p.others}` : ""}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              </li>
-            ))}
+                </li>
+              )
+            })}
           </ul>
         </TabsContent>
       </Tabs>
@@ -483,6 +468,7 @@ function Results({ items, reload }: { items: EmuItem[]; reload: () => void }) {
 export function EmulatorView() {
   const [status, setStatus] = React.useState<EmuStatus | null>(null)
   const [items, setItems] = React.useState<EmuItem[]>([])
+  const [comments, setComments] = React.useState<EmuComments>({})
   const [serial, setSerial] = React.useState("")
   const lastFound = React.useRef(-1)
 
@@ -494,17 +480,22 @@ export function EmulatorView() {
         const ok = s.devices.filter((d) => d.state === "device")
         return ok.some((d) => d.serial === cur) ? cur : (s.run.running && s.run.serial) || ok[0]?.serial || ""
       })
-      const sig = s.run.found + s.run.total * 1000
+      const sig = s.run.found + s.run.total * 1000 + ((s.run as { comments?: number }).comments ?? 0) * 7
       if (sig !== lastFound.current) {
         lastFound.current = sig
-        setItems(await fetchItems())
+        const [it, cm] = await Promise.all([fetchItems(), fetchComments()])
+        setItems(it)
+        setComments(cm)
       }
     } catch (e) {
       setStatus(null)
       toast.error(`Silnik: ${e instanceof Error ? e.message : String(e)}`)
     }
   }, [])
-  const reload = React.useCallback(() => void fetchItems().then(setItems), [])
+  const reload = React.useCallback(() => {
+    void fetchItems().then(setItems)
+    void fetchComments().then(setComments)
+  }, [])
 
   React.useEffect(() => {
     const t = setTimeout(() => void refresh(true), 0)
@@ -523,7 +514,7 @@ export function EmulatorView() {
         <p className="max-w-3xl text-sm text-muted-foreground">
           Program steruje emulatorem Androida (albo telefonem przez USB), na którym w Instagramie jesteś zalogowany na swoje
           konto. Przewija Rolki w karcie <b>Znajomi</b> i zapisuje to, co Instagram pokazuje nad rolką: kto ze znajomych ją
-          polubił, udostępnił albo skomentował, razem z autorem, linkiem i zrzutem ekranu. Nic nie klika „Lubię to” ani nie
+          polubił, udostępnił albo skomentował — i co napisał w komentarzu — razem z autorem, linkiem, godziną i zrzutem ekranu. Nic nie klika „Lubię to” ani nie
           obserwuje. Zalogujesz się sam, w oknie emulatora.
         </p>
       </div>
@@ -543,7 +534,7 @@ export function EmulatorView() {
         <SchedulePanel status={status} />
         <NamesPanel items={items} reload={reload} />
       </div>
-      <Results items={items} reload={reload} />
+      <Results items={items} comments={comments} reload={reload} />
     </PageBody>
   )
 }

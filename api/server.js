@@ -24,7 +24,7 @@ const { createExtensionBridge } = require("./extension-bridge");
 const {
   fetchProfileUser, fetchFriendList, fetchFollowersPage, fetchWhoami, usersFromResponse, cooldownState, resetCooldown, UA,
 } = require("./instagram");
-const { parseReelRef, fetchReelLikers, fetchUserReels } = require("./reels");
+const { parseReelRef, fetchReelLikers, fetchUserReels, fetchReelComments } = require("./reels");
 const android = require("./android");
 const emuSchedule = require("./emu-schedule");
 const {
@@ -263,7 +263,7 @@ const server = http.createServer(async (req, res) => {
   const t0 = Date.now();
   res.on("finish", () => {
     if (u.pathname.startsWith("/api/") && u.pathname !== "/api/img" && !u.pathname.startsWith("/api/extension/") &&
-      !/^\/api\/emu\/(status|screen|shot|results|schedule|directory)$/.test(u.pathname)) {
+      !/^\/api\/emu\/(status|screen|shot|results|schedule|directory|comments)$/.test(u.pathname)) {
       log(`${req.method} ${u.pathname}${u.search.replace(/url=[^&]+/, "url=…")} → ${res.statusCode} ${Date.now() - t0}ms`);
     }
   });
@@ -420,7 +420,7 @@ const server = http.createServer(async (req, res) => {
         try {
           const q = u.searchParams;
           const st = android.start({ serial: q.get("serial"), max: q.get("max"), openTab: q.get("openTab") === "1",
-            copyLinks: q.get("copyLinks") === "1", minWait: Number(q.get("minWait")) * 1000, maxWait: Number(q.get("maxWait")) * 1000 });
+            copyLinks: q.get("copyLinks") === "1", readComments: q.get("readComments") === "1", commentPages: q.get("commentPages"), minWait: Number(q.get("minWait")) * 1000, maxWait: Number(q.get("maxWait")) * 1000 });
           log(`Emulator: start przeglądania rolek znajomych (${q.get("serial")})`);
           return sendJson(req, res, 200, { ok: true, run: st });
         } catch (e) {
@@ -438,6 +438,27 @@ const server = http.createServer(async (req, res) => {
       case "/api/emu/clear":
         android.clearItems();
         return sendJson(req, res, 200, { ok: true });
+
+      case "/api/emu/comments":
+        return sendJson(req, res, 200, { ok: true, comments: android.getComments() });
+
+      case "/api/emu/comments/fetch": {
+        // Komentarze znajomych pod rolką z sesji IG (dokładny czas) — dla rolek z linkiem.
+        const reelKey = String(u.searchParams.get("reelKey") || "");
+        const item = android.getItems().find((i) => i.reelKey === reelKey && i.link);
+        if (!item) return sendJson(req, res, 404, { ok: false, error: { code: "NOT_FOUND", message: "Brak rolki z linkiem o tym kluczu." } });
+        const ref = parseReelRef(item.link);
+        const pages = Math.min(Math.max(1, parseInt(u.searchParams.get("pages"), 10) || 5), 20);
+        const session = readSession(req, true);
+        return runJob(req, res, u, `komentarze ${ref.code}`, async (trace) => {
+          const all = await fetchReelComments(trace, ref, session, pages);
+          const isFriend = android.friendFilter(reelKey);
+          const friends = all.filter((c) => isFriend(c.username)).map((c) => ({ ...c, approx: false }));
+          const added = android.addComments(reelKey, friends, "API");
+          trace.log("info", `Komentarze znajomych: ${friends.length} (nowych ${added}).`);
+          return { ok: true, total: all.length, friends: friends.length, added };
+        });
+      }
 
       case "/api/emu/link": {
         try {

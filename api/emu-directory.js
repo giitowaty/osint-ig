@@ -103,4 +103,10 @@ function summary() {
   return { count: Object.keys(dir.people).length, aliases: { ...dir.aliases }, source: dir.source, updatedAt: dir.updatedAt };
 }
 
-module.exports = { norm, resolve, addPeople, setAlias, clearPeople, summary, fullNameOf: (u) => dir.people[u] || "" };
+/** Czy nick jest na liście obserwowanych (słownik) albo ma ręczne przypisanie. */
+function isKnown(u) {
+  const k = String(u || "").toLowerCase();
+  return Object.hasOwn(dir.people, k) || Object.values(dir.aliases).includes(k);
+}
+
+module.exports = { norm, resolve, addPeople, setAlias, clearPeople, summary, isKnown, fullNameOf: (u) => dir.people[u] || "" };

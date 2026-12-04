@@ -85,6 +85,8 @@ export interface EmuScheduleConfig {
   maxWait: number
   openTab: boolean
   copyLinks: boolean
+  readComments: boolean
+  commentPages: number
   dailyMaxReels: number
 }
 
@@ -173,11 +175,27 @@ export async function emuGet<T>(path: string): Promise<T> {
   return j as T
 }
 
+export interface EmuComment {
+  username: string
+  text: string
+  /** Czas komentarza: dokładny (API) albo przybliżony z „2 godz.” na ekranie. */
+  at: string | null
+  approx: boolean
+  source: "ekran" | "API"
+  firstSeenAt: string
+}
+
+export type EmuComments = Record<string, EmuComment[]>
+
+export const fetchComments = () => emuGet<{ comments: EmuComments }>("/api/emu/comments").then((r) => r.comments)
+
 export interface EmuOptions {
   serial: string
   max: number
   openTab: boolean
   copyLinks: boolean
+  readComments: boolean
+  commentPages: number
   minWait: number
   maxWait: number
 }
@@ -185,6 +203,7 @@ export interface EmuOptions {
 export function startRun(o: EmuOptions) {
   const q = new URLSearchParams({
     serial: o.serial, max: String(o.max), openTab: o.openTab ? "1" : "0", copyLinks: o.copyLinks ? "1" : "0",
+    readComments: o.readComments ? "1" : "0", commentPages: String(o.commentPages),
     minWait: String(o.minWait), maxWait: String(o.maxWait),
   })
   return emuGet<{ run: EmuRun }>(`/api/emu/start?${q}`)
@@ -291,4 +310,104 @@ export async function fillMissingLinks(items: EmuItem[]): Promise<number> {
   }
   log(filled ? "ok" : "warn", "app", `Uzupełniono linki: ${filled} z ${missing.length} rolek.`)
   return filled
+}
+
+/* ------------------------- Aktywność: polubienia + komentarze ------------------------- */
+
+export interface EmuActivity {
+  key: string
+  reelKey: string
+  owner: string
+  link: string
+  caption: string
+  shot: string
+  /** Nick (gdy rozpoznany) i nazwa, pod którą IG pokazał osobę. */
+  username: string
+  label: string
+  names: string[]
+  actions: { action: EmuItem["action"]; seenAt: string; likedAfter: string | null; sightings: number }[]
+  comments: EmuComment[]
+  /** Czas do sortowania: najnowsze z (zauważenie akcji, komentarz). */
+  time: string
+}
+
+/** Jeden wiersz = jedna osoba × jedna rolka: co zrobiła, kiedy, i jakie komentarze zostawiła. */
+export function activityRows(items: EmuItem[], comments: EmuComments): EmuActivity[] {
+  const map = new Map<string, EmuActivity>()
+  const reelInfo = new Map<string, EmuItem>()
+  for (const it of items) {
+    const prev = reelInfo.get(it.reelKey)
+    if (!prev || (!prev.link && it.link)) reelInfo.set(it.reelKey, it)
+  }
+  const row = (reelKey: string, person: string, label: string, username: string) => {
+    const k = `${reelKey}|${person}`
+    let r = map.get(k)
+    if (!r) {
+      const info = reelInfo.get(reelKey)
+      map.set(k, (r = { key: k, reelKey, owner: info?.owner ?? "", link: info?.link ?? "", caption: info?.caption ?? "", shot: info?.shot ?? "",
+        username, label, names: [], actions: [], comments: [], time: "" }))
+    }
+    return r
+  }
+  for (const it of items) {
+    const r = row(it.reelKey, personKey(it), personLabel(it), it.username || "")
+    if (!r.names.includes(it.actor)) r.names.push(it.actor)
+    r.actions.push({ action: it.action, seenAt: it.seenAt, likedAfter: it.likedAfter ?? null, sightings: it.sightings ?? 1 })
+  }
+  for (const [reelKey, list] of Object.entries(comments)) {
+    if (!reelInfo.has(reelKey)) continue
+    for (const c of list) {
+      const r = row(reelKey, c.username, `@${c.username}`, c.username)
+      r.comments.push(c)
+    }
+  }
+  for (const r of map.values()) {
+    r.comments.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""))
+    const times = [...r.actions.map((a) => a.seenAt), ...r.comments.map((c) => c.at ?? c.firstSeenAt)]
+    r.time = times.sort().at(-1) ?? ""
+  }
+  return [...map.values()].sort((a, b) => b.time.localeCompare(a.time))
+}
+
+export function activityCsv(rows: EmuActivity[]): string {
+  const out: unknown[][] = [["czas", "znajomy_nick", "nazwa_na_ekranie", "autor_rolki", "link_do_rolki", "akcje", "polubione_miedzy_od", "polubione_miedzy_do",
+    "komentarz_czas", "komentarz_czas_dokladny", "komentarz_tresc", "opis_rolki"]]
+  for (const r of rows) {
+    const like = r.actions.find((a) => a.action === "polubił") ?? r.actions[0]
+    const acts = [...new Set([...r.actions.map((a) => a.action), ...(r.comments.length ? ["skomentował"] : [])])].join("+")
+    const base = [r.username, r.names.join(" / "), r.owner, r.link, acts, like?.likedAfter ?? "", like?.seenAt ?? ""]
+    if (!r.comments.length) out.push([r.time, ...base, "", "", "", r.caption])
+    for (const c of r.comments) out.push([r.time, ...base, c.at ?? "", c.approx ? "nie (z ekranu)" : "tak", c.text, r.caption])
+  }
+  return csv(out)
+}
+
+/** Komentarze znajomych z sesji IG (dokładny czas) dla rolek z linkiem. */
+export async function fetchCommentsFromSession(items: EmuItem[], pages = 5): Promise<number> {
+  const cookie = getState().session.cookie
+  if (!cookie) {
+    log("warn", "app", "Pobieranie komentarzy wymaga sesji IG (zakładka Sesja IG).")
+    return 0
+  }
+  const reels = groupByReel(items).filter((r) => r.link)
+  let added = 0
+  for (let i = 0; i < reels.length; i++) {
+    const r = reels[i]
+    const { id, signal } = startJob("reels", `Komentarze rolki @${r.owner}`, r.owner)
+    try {
+      const res = await streamJob<{ friends: number; added: number; total: number }>(
+        `/api/emu/comments/fetch?reelKey=${encodeURIComponent(r.reelKey)}&pages=${pages}`,
+        { signal, session: cookie, onEvent: (ev) => jobEvent(id, ev), onStart: (s) => setJobTrace(id, s.traceId) }
+      )
+      added += res.added
+      finishJob(id, "ok")
+    } catch (e) {
+      const body = e instanceof AppError ? e.body : { code: "CLIENT_ERROR", message: String(e), hint: null }
+      finishJob(id, body.code === "CANCELLED" ? "cancelled" : "error", body.code === "CANCELLED" ? undefined : body)
+      if (["IG_RATE_LIMITED", "IG_CHECKPOINT", "IG_SESSION_INVALID"].includes(body.code)) break
+    }
+    if (i < reels.length - 1) await new Promise((res) => setTimeout(res, 2500 + Math.random() * 3500))
+  }
+  log(added ? "ok" : "info", "app", `Komentarze znajomych: ${added} nowych z ${reels.length} rolek.`)
+  return added
 }

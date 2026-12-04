@@ -30,8 +30,13 @@ znajomych ją **polubił / udostępnił / skomentował** — razem z autorem, op
 - **Imiona → nicki**: słownik z listy obserwowanych konta sesji (z `full_name`): dokładne imię i nazwisko (bez
   polskich znaków), samo imię gdy jednoznaczne; niejednoznaczne przypisujesz ręcznie (podpowiedzi kandydatów).
   Wyniki grupują się po nicku, więc „Ola Nowak” i „ola_n” to ta sama osoba.
+- **Komentarze znajomych**: przy rolce, którą ruszył znajomy, program otwiera komentarze, przewija je (1–6 ekranów)
+  i zapisuje komentarze znajomych (osoby z tej rolki + słownik obserwowanych) z przybliżoną godziną („2 godz.” → ≈).
+  **Uzupełnij komentarze** pobiera je z sesji IG dla rolek z linkiem — z dokładną godziną.
+- Każdy wiersz wyników: **godzina · kto · co zrobił · rolka @autor · link · przedział polubienia · komentarz (godzina, treść)**,
+  np. „19:46 Ola Nowak (@ola_n) polubił(a) rolkę @autor1 … · komentarz 19:32: „Super, gdzie to jest?””.
 - Endpointy: `/api/emu/status|start|stop|results|clear|link|diagnose|screen|shot|launch`,
-  `/api/emu/schedule[/save|/run]`, `/api/emu/directory[/fetch|/alias|/clear]`.
+  `/api/emu/schedule[/save|/run]`, `/api/emu/directory[/fetch|/alias|/clear]`, `/api/emu/comments[/fetch]`.
 
 ## Linki do rolek z sesji IG (backend)
 

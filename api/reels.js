@@ -189,4 +189,36 @@ async function fetchUserReels(trace, username, session, limit = 12) {
   return { ok: true, username: String(user.username || username).toLowerCase(), userId, reels: unique };
 }
 
-module.exports = { parseReelRef, shortcodeToId, normalizeReel, fetchReelLikers, fetchUserReels };
+/**
+ * Komentarze rolki (najnowsze strony) z dokładnym czasem: [{ username, text, at, likes, replies }].
+ * `maxPages` ogranicza liczbę zapytań (ok. 15–20 komentarzy na stronę).
+ */
+async function fetchReelComments(trace, ref, session, maxPages = 5) {
+  const { id, code } = ref;
+  const referer = code ? reelUrl(code) : "https://www.instagram.com/";
+  const out = [];
+  let cursor = "";
+  for (let page = 1; page <= Math.min(Math.max(1, maxPages), 20); page++) {
+    if (trace.cancelled) break;
+    const url = `https://www.instagram.com/api/v1/media/${id}/comments/?can_support_threading=true&permalink_enabled=false` +
+      (cursor ? `&min_id=${encodeURIComponent(cursor)}` : "");
+    const { json } = await igGet(trace, { stage: "list", label: `GET komentarze ${code || id} · strona ${page}`, url, referer, session });
+    if (!json || !Array.isArray(json.comments)) {
+      throw new ApiError("IG_BAD_RESPONSE", { stage: "list", message: "Instagram nie zwrócił komentarzy rolki." });
+    }
+    for (const c of json.comments) {
+      const u = c && c.user && String(c.user.username || "").toLowerCase();
+      if (!u || !USERNAME.test(u) || typeof c.text !== "string") continue;
+      out.push({ username: u, text: c.text.slice(0, 1000), at: c.created_at ? new Date(c.created_at * 1000).toISOString() : null,
+        likes: c.comment_like_count ?? null, replies: c.child_comment_count ?? null });
+    }
+    const next = json.next_min_id || json.next_max_id || "";
+    if (!next || next === cursor || !json.comments.length) break;
+    cursor = typeof next === "string" ? next : JSON.stringify(next);
+    await new Promise((r) => setTimeout(r, 700 + Math.random() * 1600));
+  }
+  trace.log("info", `${code || id}: pobrano ${out.length} komentarzy.`);
+  return out;
+}
+
+module.exports = { parseReelRef, shortcodeToId, normalizeReel, fetchReelLikers, fetchUserReels, fetchReelComments };

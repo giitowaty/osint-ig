@@ -96,3 +96,51 @@ test("run: scrolls the friends tab, copies links, saves results and stops on rep
   assert.ok(calls.some((c) => c.includes("swipe")));
   assert.ok(!calls.some((c) => /keyevent 85|double/.test(c)));
 });
+
+test("comments sheet: both IG layouts, relative times, UI labels ignored", () => {
+  const now = Date.parse("2026-12-04T20:00:00Z");
+  const xml = `<?xml version='1.0'?><hierarchy>` +
+    node({ text: "ola_n Super, gdzie to jest?", "resource-id": "com.instagram.android:id/row_comment_textview_comment" }) +
+    node({ text: "2 godz." }) + node({ text: "Odpowiedz" }) +
+    node({ text: "tom.x", "resource-id": "com.instagram.android:id/row_comment_textview_comment_username" }) +
+    node({ text: "haha 😂" }) + node({ text: "15 min" }) +
+    node({ text: "Komentarze" }) + `</hierarchy>`;
+  const c = android.parseComments(xml, now);
+  assert.deepEqual(c.map((x) => [x.username, x.text, x.at]), [
+    ["ola_n", "Super, gdzie to jest?", "2026-12-04T18:00:00.000Z"],
+    ["tom.x", "haha 😂", "2026-12-04T19:45:00.000Z"],
+  ]);
+  assert.equal(android.relativeToIso("3 d", now), "2026-12-01T20:00:00.000Z");
+  assert.equal(android.relativeToIso("1w", now), "2026-11-27T20:00:00.000Z");
+  assert.equal(android.relativeToIso("Odpowiedz", now), null);
+});
+
+test("run with comments: opens the sheet, keeps only friends' comments, returns to the reel", async () => {
+  const reel = screen("autor9", "Rolka z komentarzami opis", "ala_k polubiła").replace("</hierarchy>",
+    node({ "content-desc": "Komentarz", clickable: "true", bounds: "[900,1300][1000,1400]" }) + "</hierarchy>");
+  const sheet = `<?xml version='1.0'?><hierarchy>` +
+    node({ text: "ala_k piękne miejsce!", "resource-id": "com.instagram.android:id/row_comment_textview_comment" }) + node({ text: "5 min" }) +
+    node({ text: "obcy_ktos spam spam", "resource-id": "com.instagram.android:id/row_comment_textview_comment" }) + node({ text: "1 godz." }) +
+    `</hierarchy>`;
+  let inSheet = false;
+  let swipes = 0;
+  android.setRunner(async (file, args) => {
+    if (file !== "adb-fake") return "";
+    const a = args.slice(2);
+    if (a[1] === "wm") return "Physical size: 1080x2340";
+    if (a.includes("dump")) return swipes > 0 ? reel.replace("autor9", "autor10").replace("ala_k polubiła", "") : inSheet ? sheet : reel;
+    if (a[1] === "input" && a[2] === "tap" && a[3] === "950") { inSheet = true; return ""; }
+    if (a[1] === "input" && a[2] === "keyevent" && a[3] === "4") { inSheet = false; return ""; }
+    if (a[1] === "input" && a[2] === "swipe") { if (!inSheet) swipes++; return ""; }
+    if (a[0] === "exec-out") return Buffer.from("png");
+    return "";
+  });
+  android.clearItems();
+  android.start({ serial: "emulator-5554", max: 2, openTab: false, copyLinks: false, readComments: true, commentPages: 1, minWait: 1500, maxWait: 2000 });
+  await android.waitIdle();
+  const st = android.status();
+  assert.equal(st.error, "");
+  assert.equal(st.comments, 1);
+  const all = Object.values(android.getComments()).flat();
+  assert.deepEqual(all.map((c) => [c.username, c.text, c.source, c.approx]), [["ala_k", "piękne miejsce!", "ekran", true]]);
+});

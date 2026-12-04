@@ -74,3 +74,23 @@ test("user reels: clips feed is paged and deduplicated; falls back to the plain 
     assert.deepEqual(fb.reels.map((x) => x.code), ["VIDEO1"]);
   } finally { global.fetch = original; resetCooldown(); }
 });
+
+test("reel comments: pages via min_id, exact timestamps", async () => {
+  const { fetchReelComments } = require("./reels");
+  const original = global.fetch;
+  try {
+    let calls = 0;
+    global.fetch = async (url) => {
+      calls++;
+      assert.match(url, /\/media\/\d+\/comments\//);
+      if (calls === 1) return json({ comments: [{ user: { username: "Ola_N" }, text: "Super", created_at: 1764877560, comment_like_count: 2 }], next_min_id: "c2" });
+      assert.match(url, /min_id=c2/);
+      return json({ comments: [{ user: { username: "tom.x" }, text: "haha", created_at: 1764877000 }, { user: {}, text: "x" }] });
+    };
+    const r = await fetchReelComments(new Trace("t"), parseReelRef("C9xYz_AbCdE"), session, 5);
+    assert.deepEqual(r.map((c) => [c.username, c.text, c.at]), [
+      ["ola_n", "Super", new Date(1764877560 * 1000).toISOString()],
+      ["tom.x", "haha", new Date(1764877000 * 1000).toISOString()],
+    ]);
+  } finally { global.fetch = original; resetCooldown(); }
+});

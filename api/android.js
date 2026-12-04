@@ -33,6 +33,7 @@ const EMU_DIR = path.join(DATA_DIR, "emulator");
 const SHOTS = path.join(EMU_DIR, "shots");
 const RESULTS = path.join(EMU_DIR, "results.json");
 const META = path.join(EMU_DIR, "meta.json");
+const COMMENTS = path.join(EMU_DIR, "comments.json");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -248,6 +249,85 @@ function parseScreen(xml) {
   return { owner, caption, social, end, igForeground, nodes };
 }
 
+/* ------------------------------ Komentarze (ekran) ------------------------------ */
+
+const REL_TIME = /^(?:(\d+)\s*(s|sek\.?|sekund\p{L}*|m|min\.?|minut\p{L}*|h|godz\.?|godzin\p{L}*|d|dni|dzień|w|tydz\.?|tygodni\p{L}*)|teraz|now|just now)$/iu;
+const NOT_COMMENT = /^(odpowiedz|reply|zobacz tłumaczenie|see translation|ukryj odpowiedzi|wyświetl \d+|view \d+|lubię to!?|like|\d+ polubie\p{L}*|\d+ likes?|autor|author|przypięte|pinned|edytowano|edited|komentarze|comments)$/iu;
+
+/** „2 godz.” → przybliżony czas ISO (względem `now`). */
+function relativeToIso(t, now = Date.now()) {
+  const m = String(t || "").trim().match(REL_TIME);
+  if (!m) return null;
+  if (!m[1]) return new Date(now).toISOString();
+  const n = Number(m[1]);
+  const u = m[2].toLowerCase();
+  const mult = /^(s|sek)/.test(u) ? 1e3 : /^(m|min)/.test(u) ? 6e4 : /^(h|godz)/.test(u) ? 36e5 : /^(d|dni|dzień)/.test(u) ? 864e5 : 6048e5;
+  return new Date(now - n * mult).toISOString();
+}
+
+/**
+ * Komentarze z otwartego okna komentarzy: [{ username, text, at, approx }].
+ * Obsługuje oba układy IG: „nick treść” w jednym polu i nick + treść w osobnych.
+ */
+function parseComments(xml, now = Date.now()) {
+  const nodes = parseNodes(xml).filter((n) => n.text || n.desc);
+  const out = [];
+  const seen = new Set();
+  const timeAfter = (i) => {
+    for (const n of nodes.slice(i + 1, i + 5)) { const iso = relativeToIso(n.text || n.desc, now); if (iso) return iso; }
+    return null;
+  };
+  const add = (username, text, i) => {
+    const u = username.toLowerCase();
+    const t = text.trim().slice(0, 1000);
+    if (!t || NOT_COMMENT.test(t) || REL_TIME.test(t)) return;
+    const k = `${u}|${t}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push({ username: u, text: t, at: timeAfter(i), approx: true });
+  };
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const t = n.text || n.desc;
+    if (/comment/i.test(n.id)) {
+      const m = t.match(/^([a-z0-9._]{1,30})\s+([\s\S]+)$/);
+      if (m && !/(textview_comment_username|comment_username)/i.test(n.id)) { add(m[1], m[2], i); continue; }
+    }
+    if (/^[a-z0-9._]{1,30}$/.test(t) && /(comment|username)/i.test(n.id)) {
+      const next = nodes.slice(i + 1, i + 3).find((x) => { const v = x.text || x.desc; return v && !REL_TIME.test(v) && !NOT_COMMENT.test(v) && !/^[a-z0-9._]{1,30}$/.test(v); });
+      if (next) add(t, next.text || next.desc, i);
+    }
+  }
+  return out;
+}
+
+/** Otwiera komentarze rolki, czyta do `pages` ekranów, zamyka. Zwraca komentarze. */
+async function readCommentsOnScreen(serial, nodes, size, pages = 2) {
+  const btn = nodes.find((n) => n.bounds && /^(komentarz|komentarze|comment|comments)\b/i.test(n.desc || n.text));
+  if (!btn) return { opened: false, comments: [] };
+  await tap(serial, ...center(btn.bounds));
+  await sleep(rand(1400, 2200));
+  const all = [];
+  const keys = new Set();
+  for (let p = 0; p < pages; p++) {
+    const xml = await dumpXml(serial);
+    if (!parseNodes(xml).some((n) => n.id.startsWith(IG_PACKAGE))) break;
+    let fresh = 0;
+    for (const c of parseComments(xml)) {
+      const k = `${c.username}|${c.text}`;
+      if (!keys.has(k)) { keys.add(k); all.push(c); fresh++; }
+    }
+    if (!fresh || p === pages - 1) break;
+    // Przewijanie wewnątrz arkusza komentarzy (dolna część ekranu).
+    const x = Math.round(size.w * 0.5);
+    await adb(serial, ["shell", "input", "swipe", String(x), String(Math.round(size.h * 0.8)), String(x), String(Math.round(size.h * 0.45)), String(Math.round(rand(250, 400)))]);
+    await sleep(rand(900, 1500));
+  }
+  await back(serial); // zamyka arkusz komentarzy (klawiatura nie jest otwierana)
+  await sleep(rand(700, 1100));
+  return { opened: true, comments: all };
+}
+
 function center(b) { return [Math.round((b[0] + b[2]) / 2), Math.round((b[1] + b[3]) / 2)]; }
 function findNode(nodes, re) { return nodes.find((n) => n.bounds && (re.test(n.text) || re.test(n.desc))); }
 
@@ -362,6 +442,44 @@ function saveMeta() {
   try { fs.mkdirSync(EMU_DIR, { recursive: true }); fs.writeFileSync(META, JSON.stringify(meta)); } catch { /* nieistotne */ }
 }
 
+/** Komentarze znajomych per rolka: { [reelKey]: [{ username, text, at, approx, source, firstSeenAt }] }. */
+let comments = {};
+try { comments = JSON.parse(fs.readFileSync(COMMENTS, "utf8")) || {}; } catch { comments = {}; }
+function saveComments() {
+  try {
+    fs.mkdirSync(EMU_DIR, { recursive: true });
+    fs.writeFileSync(COMMENTS + ".tmp", JSON.stringify(comments));
+    fs.renameSync(COMMENTS + ".tmp", COMMENTS);
+  } catch (e) { pushLog(`Nie zapisano komentarzy: ${e.message}`, "warn"); }
+}
+
+/**
+ * Dopisuje komentarze do rolki. Dokładny czas (z API) zastępuje przybliżony (z ekranu).
+ * Zwraca liczbę nowych komentarzy.
+ */
+function addComments(reelKey, list, source) {
+  const cur = comments[reelKey] || (comments[reelKey] = []);
+  let added = 0;
+  for (const c of list) {
+    const ex = cur.find((x) => x.username === c.username && x.text === c.text);
+    if (ex) {
+      if (c.at && (!ex.at || (ex.approx && !c.approx))) { ex.at = c.at; ex.approx = !!c.approx; ex.source = source; }
+      continue;
+    }
+    cur.push({ username: c.username, text: c.text, at: c.at || null, approx: !!c.approx, source, firstSeenAt: new Date().toISOString() });
+    added++;
+  }
+  saveComments();
+  return added;
+}
+
+/** Czy komentarz jest od znajomego: osoba z tej rolki albo ze słownika obserwowanych. */
+function friendFilter(reelKey, extra = []) {
+  const actors = new Set(extra);
+  for (const it of items) if (it.reelKey === reelKey && it.username) actors.add(it.username);
+  return (u) => actors.has(u) || directory.isKnown(u);
+}
+
 /** Uzupełnia nick dla nazwy z ekranu (słownik imion + aliasy). */
 function applyResolution(it) {
   const r = directory.resolve(it.actor);
@@ -394,6 +512,8 @@ function shotPath(id) {
 function clearItems() {
   items = [];
   saveItems();
+  comments = {};
+  saveComments();
   try { for (const f of fs.readdirSync(SHOTS)) if (f.endsWith(".png")) fs.unlinkSync(path.join(SHOTS, f)); } catch { /* brak katalogu */ }
 }
 
@@ -436,8 +556,8 @@ function start(opts) {
   const minWait = Math.min(Math.max(1500, Number(opts.minWait) || 4000), 60000);
   const maxWait = Math.min(Math.max(minWait + 500, Number(opts.maxWait) || 11000), 120000);
   stopFlag = false;
-  Object.assign(run, { running: true, phase: "start", serial, startedAt: new Date().toISOString(), scanned: 0, withFriends: 0, found: 0, dupStreak: 0, stopReason: "", error: "", endedAt: null, log: [] });
-  pushLog(`Start na ${serial}: do ${max} rolek, pauza ${minWait / 1000}–${maxWait / 1000} s${opts.copyLinks ? ", kopiowanie linków" : ""}.`);
+  Object.assign(run, { running: true, phase: "start", serial, startedAt: new Date().toISOString(), scanned: 0, withFriends: 0, found: 0, comments: 0, dupStreak: 0, stopReason: "", error: "", endedAt: null, log: [] });
+  pushLog(`Start na ${serial}: do ${max} rolek, pauza ${minWait / 1000}–${maxWait / 1000} s${opts.copyLinks ? ", kopiowanie linków" : ""}${opts.readComments ? ", czytanie komentarzy" : ""}.`);
 
   const likedAfter = meta.lastRunEndedAt;
   runPromise = (async () => {
@@ -465,6 +585,28 @@ function start(opts) {
               run.phase = "kopiowanie linku";
               link = await copyReelLink(serial, screen.nodes).catch((e) => { pushLog(`Link: ${e.message}`, "warn"); return ""; });
             }
+            let screenComments = [];
+            if (opts.readComments) {
+              run.phase = "czytanie komentarzy";
+              const actorNicks = screen.social.map((s) => directory.resolve(s.actor).username).filter(Boolean);
+              try {
+                const r = await readCommentsOnScreen(serial, screen.nodes, size, Math.min(Math.max(1, Number(opts.commentPages) || 2), 6));
+                const isFriend = friendFilter(reelKey, actorNicks);
+                screenComments = r.comments.filter((c) => isFriend(c.username));
+                if (!r.opened) pushLog("Nie znaleziono przycisku komentarzy.", "warn");
+                if (r.opened) {
+                  const hasReelUi = (sc) => sc.nodes.some((n) => /^(komentarz|komentarze|comment|comments)\b/i.test(n.desc || n.text));
+                  let after = await dumpXml(serial).then(parseScreen);
+                  if (after.igForeground && !hasReelUi(after) && parseComments(after.nodes.length ? await dumpXml(serial) : "").length) {
+                    await back(serial); // arkusz nadal otwarty — drugie cofnięcie
+                    await sleep(900);
+                    after = await dumpXml(serial).then(parseScreen);
+                  }
+                  if (!after.igForeground) throw new Error("Po zamknięciu komentarzy Instagram nie jest na ekranie.");
+                  if (!hasReelUi(after)) throw new Error("Po zamknięciu komentarzy Instagram nie pokazuje rolki — przerwano, żeby nie przewijać innego ekranu.");
+                }
+              } catch (e) { if (/Instagram nie (jest|pokazuje)/.test(e.message)) throw e; pushLog(`Komentarze: ${e.message}`, "warn"); }
+            }
             const id = reelKey;
             try {
               const png = await screencap(serial);
@@ -482,6 +624,11 @@ function start(opts) {
               run.found++;
             }
             saveItems();
+            if (screenComments.length) {
+              addComments(reelKey, screenComments, "ekran");
+              run.comments = (run.comments || 0) + screenComments.length;
+              pushLog(`Komentarze znajomych: ${screenComments.map((c) => `@${c.username}: „${c.text.slice(0, 60)}”`).join("; ")}`, "ok");
+            }
             pushLog(`@${screen.owner || "?"}: ${screen.social.map((s) => { const u = directory.resolve(s.actor).username; return `${s.actor}${u && u !== s.actor ? ` (@${u})` : ""} ${s.action}`; }).join(", ")}${link ? ` · ${link}` : ""}`, "ok");
           } else {
             pushLog(`@${screen.owner || "?"}: brak informacji o znajomych na ekranie.`);
@@ -526,7 +673,7 @@ async function diagnose(serial) {
 
 module.exports = {
   adbInfo, listDevices, listAvds, launchAvd, checkSerial, screencap, start, stop, status, diagnose,
-  getItems: () => items, clearItems, setLink, shotPath, waitIdle, waitForBoot, killEmulator, reresolveAll, directory,
+  getItems: () => items, getComments: () => comments, addComments, friendFilter, clearItems, setLink, shotPath, waitIdle, waitForBoot, killEmulator, reresolveAll, directory,
   // testy
-  parseNodes, parseSocial, parseScreen, splitActors, setRunner, REEL_LINK,
+  parseNodes, parseSocial, parseScreen, parseComments, relativeToIso, splitActors, setRunner, REEL_LINK,
 };
