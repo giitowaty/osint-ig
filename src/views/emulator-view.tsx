@@ -39,6 +39,7 @@ import {
   type EmuStatus,
 } from "@/lib/emulator"
 import { downloadText } from "@/lib/exporters"
+import { NamesPanel, SchedulePanel, Timeline } from "@/views/emulator-extras"
 import { openExternal } from "@/lib/runtime"
 import { navigate, useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
@@ -331,7 +332,7 @@ function Results({ items, reload }: { items: EmuItem[]; reload: () => void }) {
   const [filter, setFilter] = React.useState("")
   const [filling, setFilling] = React.useState(false)
   const q = filter.trim().toLowerCase().replace(/^@/, "")
-  const shown = q ? items.filter((i) => i.actor.toLowerCase().includes(q) || i.owner.includes(q) || i.caption.toLowerCase().includes(q)) : items
+  const shown = q ? items.filter((i) => i.actor.toLowerCase().includes(q) || (i.username ?? "").includes(q) || i.owner.includes(q) || i.caption.toLowerCase().includes(q)) : items
   const friends = groupByFriend(shown)
   const reels = groupByReel(shown)
   const missing = groupByReel(items).filter((r) => !r.link).length
@@ -393,6 +394,7 @@ function Results({ items, reload }: { items: EmuItem[]; reload: () => void }) {
         <div className="flex flex-wrap items-center gap-2">
           <TabsList>
             <TabsTrigger value="friend">Wg znajomego</TabsTrigger>
+            <TabsTrigger value="timeline">Oś czasu</TabsTrigger>
             <TabsTrigger value="reel">Wg rolki</TabsTrigger>
           </TabsList>
           <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filtruj: znajomy, autor, opis…" className="ml-auto h-8 w-64 text-xs" />
@@ -404,16 +406,23 @@ function Results({ items, reload }: { items: EmuItem[]; reload: () => void }) {
           ) : (
             <ul className="divide-y">
               {friends.map((f) => (
-                <li key={f.actor} className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:gap-4">
-                  <div className="flex w-52 shrink-0 items-baseline gap-2">
-                    {f.isUsername ? (
-                      <Ext url={`https://www.instagram.com/${f.actor}/`}>@{f.actor}</Ext>
-                    ) : (
-                      <span className="font-semibold" title="IG pokazał imię zamiast nazwy konta">
-                        {f.actor}
+                <li key={f.key} className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:gap-4">
+                  <div className="flex w-52 shrink-0 flex-col">
+                    <div className="flex items-baseline gap-2">
+                      {f.username ? (
+                        <Ext url={`https://www.instagram.com/${f.username}/`}>@{f.username}</Ext>
+                      ) : (
+                        <span className="font-semibold" title="Nie rozpoznano nicku — przypisz go w panelu „Imiona → nicki”">
+                          {f.label} <span className="text-status-warn">?</span>
+                        </span>
+                      )}
+                      <span className="tnum text-xs text-muted-foreground">{f.entries.length}</span>
+                    </div>
+                    {f.names.some((n) => n !== f.username) && (
+                      <span className="truncate text-[11px] text-muted-foreground" title="Jak IG podpisał tę osobę na ekranie">
+                        {f.names.filter((n) => n !== f.username).join(", ")}
                       </span>
                     )}
-                    <span className="tnum text-xs text-muted-foreground">{f.entries.length}</span>
                   </div>
                   <ul className="flex min-w-0 flex-1 flex-col gap-1 text-xs">
                     {f.entries.map((e) => (
@@ -429,6 +438,10 @@ function Results({ items, reload }: { items: EmuItem[]; reload: () => void }) {
               ))}
             </ul>
           )}
+        </TabsContent>
+
+        <TabsContent value="timeline">
+          <Timeline items={shown} />
         </TabsContent>
 
         <TabsContent value="reel">
@@ -450,8 +463,7 @@ function Results({ items, reload }: { items: EmuItem[]; reload: () => void }) {
                   <div className="flex flex-wrap gap-1.5">
                     {r.people.map((p, i) => (
                       <Badge key={i} variant="outline" className="text-[11px]">
-                        {p.isUsername ? "@" : ""}
-                        {p.actor} <span className={ACTION_CLS[p.action]}>{p.action}</span>
+                        {p.username ? `@${p.username}` : p.actor} <span className={ACTION_CLS[p.action]}>{p.action}</span>
                         {p.others ? ` +${p.others}` : ""}
                       </Badge>
                     ))}
@@ -526,6 +538,10 @@ export function EmulatorView() {
       <div className="grid gap-4 xl:grid-cols-2">
         <DevicePanel status={status} serial={serial} setSerial={setSerial} refresh={(a) => void refresh(a)} />
         <RunPanel status={status} serial={serial} onChanged={() => void refresh()} />
+      </div>
+      <div className="grid gap-4 xl:grid-cols-2">
+        <SchedulePanel status={status} />
+        <NamesPanel items={items} reload={reload} />
       </div>
       <Results items={items} reload={reload} />
     </PageBody>

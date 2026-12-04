@@ -21,7 +21,17 @@ znajomych ją **polubił / udostępnił / skomentował** — razem z autorem, op
 - Wyniki: wg znajomego i wg rolki, eksport CSV/JSON; zapis w `~/.osint-ig/emulator/` (`OSINT_DATA_DIR`).
 - **„Co program widzi na ekranie?”** — zrzut tekstów z ekranu + wynik parsera; gdy IG zmieni wygląd/teksty,
   tu widać, co trzeba dopasować (`api/android.js`: `parseSocial`, `parseScreen`).
-- Endpointy: `/api/emu/status|start|stop|results|clear|link|diagnose|screen|shot|launch`.
+- **Harmonogram**: przegląd co N minut (rozrzut ±15%), tylko w wybranych godzinach, z dziennym limitem rolek;
+  gdy nic nie jest podłączone — sam uruchamia wybrany emulator (AVD), czeka na system i po przeglądzie go zamyka.
+  Ustawienia i historia w `~/.osint-ig/emulator/schedule.json`; działa, dopóki działa OSINT-IG.
+- **Oś czasu**: polubienia dzień po dniu dla wszystkich lub jednej osoby, wykres 30 dni, mapa dzień × godzina.
+  Czas polubienia to przedział „po poprzednim przeglądzie, przed tym” — im częstszy harmonogram, tym dokładniej;
+  licznik ×N = w ilu przeglądach widziano to samo polubienie.
+- **Imiona → nicki**: słownik z listy obserwowanych konta sesji (z `full_name`): dokładne imię i nazwisko (bez
+  polskich znaków), samo imię gdy jednoznaczne; niejednoznaczne przypisujesz ręcznie (podpowiedzi kandydatów).
+  Wyniki grupują się po nicku, więc „Ola Nowak” i „ola_n” to ta sama osoba.
+- Endpointy: `/api/emu/status|start|stop|results|clear|link|diagnose|screen|shot|launch`,
+  `/api/emu/schedule[/save|/run]`, `/api/emu/directory[/fetch|/alias|/clear]`.
 
 ## Linki do rolek z sesji IG (backend)
 

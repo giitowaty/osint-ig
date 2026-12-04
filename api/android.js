@@ -22,6 +22,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
+const directory = require("./emu-directory");
 
 const IG_PACKAGE = "com.instagram.android";
 const SERIAL = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -31,6 +32,7 @@ const DATA_DIR = process.env.OSINT_DATA_DIR || path.join(os.homedir(), ".osint-i
 const EMU_DIR = path.join(DATA_DIR, "emulator");
 const SHOTS = path.join(EMU_DIR, "shots");
 const RESULTS = path.join(EMU_DIR, "results.json");
+const META = path.join(EMU_DIR, "meta.json");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -109,6 +111,29 @@ function launchAvd(name) {
   child.unref();
 }
 
+/** Czeka, aż emulator wystartuje (adb widzi urządzenie i Android zgłasza boot_completed). */
+async function waitForBoot(timeoutMs = 180000, prefer) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    try {
+      const devs = (await listDevices()).filter((d) => d.state === "device" && (!prefer || d.serial === prefer));
+      for (const d of devs) {
+        const v = String(await adb(d.serial, ["shell", "getprop", "sys.boot_completed"], { timeout: 8000 })).trim();
+        if (v === "1") return d.serial;
+      }
+    } catch { /* adb jeszcze nie gotowe */ }
+    await sleep(3000);
+  }
+  throw new Error(`Emulator nie wystartował w ${Math.round(timeoutMs / 1000)} s.`);
+}
+
+/** Zamyka emulator (tylko emulator-XXXX; telefonu nie wyłączamy). */
+async function killEmulator(serial) {
+  if (!/^emulator-\d+$/.test(serial || "")) return false;
+  await adb(serial, ["emu", "kill"], { timeout: 10000 }).catch(() => {});
+  return true;
+}
+
 function checkSerial(serial) {
   if (!SERIAL.test(serial || "")) throw new Error("Niepoprawny identyfikator urządzenia.");
   return serial;
@@ -178,7 +203,8 @@ function parseSocial(texts) {
       const key = `${a.toLowerCase()}|${actionOf(verb)}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ actor: USERNAME.test(a) ? a.toLowerCase() : a, isUsername: USERNAME.test(a), action: actionOf(verb), others, sourceText: src.slice(0, 200) });
+      const nick = USERNAME.test(a) && a === a.toLowerCase();
+      out.push({ actor: a, isUsername: nick, action: actionOf(verb), others, sourceText: src.slice(0, 200) });
     }
   };
   for (const t of texts) {
@@ -330,6 +356,28 @@ async function openFriendsReels(serial, log) {
 let items = [];
 try { items = JSON.parse(fs.readFileSync(RESULTS, "utf8")); if (!Array.isArray(items)) items = []; } catch { items = []; }
 
+let meta = { lastRunEndedAt: null };
+try { meta = { ...meta, ...JSON.parse(fs.readFileSync(META, "utf8")) }; } catch { /* brak */ }
+function saveMeta() {
+  try { fs.mkdirSync(EMU_DIR, { recursive: true }); fs.writeFileSync(META, JSON.stringify(meta)); } catch { /* nieistotne */ }
+}
+
+/** Uzupełnia nick dla nazwy z ekranu (słownik imion + aliasy). */
+function applyResolution(it) {
+  const r = directory.resolve(it.actor);
+  it.username = r.username || "";
+  it.resolveMethod = r.method;
+  it.candidates = r.candidates;
+  return it;
+}
+
+/** Ponowne dopasowanie wszystkich wpisów (po zmianie słownika). Zwraca liczbę rozpoznanych. */
+function reresolveAll() {
+  for (const it of items) applyResolution(it);
+  saveItems();
+  return items.filter((i) => i.username).length;
+}
+
 function saveItems() {
   try {
     fs.mkdirSync(EMU_DIR, { recursive: true });
@@ -361,6 +409,7 @@ function setLink(reelKey, link) {
 
 const run = { running: false, phase: "bezczynny", serial: "", startedAt: null, scanned: 0, withFriends: 0, found: 0, dupStreak: 0, stopReason: "", error: "", log: [] };
 let stopFlag = false;
+let runPromise = Promise.resolve();
 
 function pushLog(msg, level = "info") {
   run.log.push({ at: new Date().toISOString(), level, msg });
@@ -370,6 +419,9 @@ function pushLog(msg, level = "info") {
 function status() {
   return { ...run, log: run.log.slice(-80), total: items.length, dataDir: EMU_DIR };
 }
+
+/** Czeka na zakończenie bieżącego przeglądania. */
+function waitIdle() { return runPromise; }
 
 function stop() { stopFlag = true; if (run.running) run.phase = "zatrzymywanie…"; }
 
@@ -384,10 +436,11 @@ function start(opts) {
   const minWait = Math.min(Math.max(1500, Number(opts.minWait) || 4000), 60000);
   const maxWait = Math.min(Math.max(minWait + 500, Number(opts.maxWait) || 11000), 120000);
   stopFlag = false;
-  Object.assign(run, { running: true, phase: "start", serial, startedAt: new Date().toISOString(), scanned: 0, withFriends: 0, found: 0, dupStreak: 0, stopReason: "", error: "", log: [] });
+  Object.assign(run, { running: true, phase: "start", serial, startedAt: new Date().toISOString(), scanned: 0, withFriends: 0, found: 0, dupStreak: 0, stopReason: "", error: "", endedAt: null, log: [] });
   pushLog(`Start na ${serial}: do ${max} rolek, pauza ${minWait / 1000}–${maxWait / 1000} s${opts.copyLinks ? ", kopiowanie linków" : ""}.`);
 
-  (async () => {
+  const likedAfter = meta.lastRunEndedAt;
+  runPromise = (async () => {
     const seen = new Set();
     try {
       const size = await screenSize(serial);
@@ -421,14 +474,15 @@ function start(opts) {
             const at = new Date().toISOString();
             for (const s of screen.social) {
               const dup = items.find((x) => x.reelKey === reelKey && x.actor === s.actor && x.action === s.action);
-              if (dup) { dup.lastSeenAt = at; if (link && !dup.link) dup.link = link; continue; }
-              items.push({ id: `${reelKey}-${items.length}`, reelKey, shot: id, seenAt: at, lastSeenAt: at, device: serial,
+              if (dup) { dup.lastSeenAt = at; dup.sightings = (dup.sightings || 1) + 1; if (link && !dup.link) dup.link = link; continue; }
+              items.push(applyResolution({ id: `${reelKey}-${Date.now().toString(36)}-${items.length}`, reelKey, shot: id, seenAt: at, lastSeenAt: at,
+                likedAfter, sightings: 1, device: serial,
                 actor: s.actor, isUsername: s.isUsername, action: s.action, others: s.others, sourceText: s.sourceText,
-                owner: screen.owner, caption: screen.caption, link, linkSource: link ? "kopiuj link" : "" });
+                owner: screen.owner, caption: screen.caption, link, linkSource: link ? "kopiuj link" : "" }));
               run.found++;
             }
             saveItems();
-            pushLog(`@${screen.owner || "?"}: ${screen.social.map((s) => `${s.actor} ${s.action}`).join(", ")}${link ? ` · ${link}` : ""}`, "ok");
+            pushLog(`@${screen.owner || "?"}: ${screen.social.map((s) => { const u = directory.resolve(s.actor).username; return `${s.actor}${u && u !== s.actor ? ` (@${u})` : ""} ${s.action}`; }).join(", ")}${link ? ` · ${link}` : ""}`, "ok");
           } else {
             pushLog(`@${screen.owner || "?"}: brak informacji o znajomych na ekranie.`);
           }
@@ -452,6 +506,8 @@ function start(opts) {
     } finally {
       run.running = false;
       run.phase = "bezczynny";
+      run.endedAt = new Date().toISOString();
+      if (run.scanned > 0) { meta.lastRunEndedAt = run.endedAt; saveMeta(); }
       pushLog(`Koniec: ${run.scanned} rolek, ${run.withFriends} ze znajomymi, ${run.found} nowych wpisów (${run.stopReason}).`);
     }
   })();
@@ -470,7 +526,7 @@ async function diagnose(serial) {
 
 module.exports = {
   adbInfo, listDevices, listAvds, launchAvd, checkSerial, screencap, start, stop, status, diagnose,
-  getItems: () => items, clearItems, setLink, shotPath,
+  getItems: () => items, clearItems, setLink, shotPath, waitIdle, waitForBoot, killEmulator, reresolveAll, directory,
   // testy
   parseNodes, parseSocial, parseScreen, splitActors, setRunner, REEL_LINK,
 };

@@ -26,6 +26,7 @@ const {
 } = require("./instagram");
 const { parseReelRef, fetchReelLikers, fetchUserReels } = require("./reels");
 const android = require("./android");
+const emuSchedule = require("./emu-schedule");
 const {
   buildPayload, buildPayloadTraced, normalizePosts, collectConnections, estimateAudience,
 } = require("./normalize");
@@ -262,7 +263,7 @@ const server = http.createServer(async (req, res) => {
   const t0 = Date.now();
   res.on("finish", () => {
     if (u.pathname.startsWith("/api/") && u.pathname !== "/api/img" && !u.pathname.startsWith("/api/extension/") &&
-      !/^\/api\/emu\/(status|screen|shot|results)$/.test(u.pathname)) {
+      !/^\/api\/emu\/(status|screen|shot|results|schedule|directory)$/.test(u.pathname)) {
       log(`${req.method} ${u.pathname}${u.search.replace(/url=[^&]+/, "url=…")} → ${res.statusCode} ${Date.now() - t0}ms`);
     }
   });
@@ -455,6 +456,61 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
+      /* ---- Harmonogram ---- */
+      case "/api/emu/schedule":
+        return sendJson(req, res, 200, { ok: true, schedule: emuSchedule.status() });
+
+      case "/api/emu/schedule/save": {
+        try {
+          const input = Object.fromEntries(u.searchParams.entries());
+          const st = emuSchedule.configure(input);
+          log(`Emulator: harmonogram ${st.config.enabled ? `włączony, co ${st.config.everyMinutes} min` : "wyłączony"}.`);
+          return sendJson(req, res, 200, { ok: true, schedule: st });
+        } catch (e) {
+          return sendJson(req, res, 400, { ok: false, error: { code: "BAD_REQUEST", message: e.message } });
+        }
+      }
+
+      case "/api/emu/schedule/run":
+        try {
+          return sendJson(req, res, 200, { ok: true, schedule: emuSchedule.runNow() });
+        } catch (e) {
+          return sendJson(req, res, 409, { ok: false, error: { code: "BUSY", message: e.message } });
+        }
+
+      /* ---- Słownik imię → nick ---- */
+      case "/api/emu/directory":
+        return sendJson(req, res, 200, { ok: true, directory: android.directory.summary() });
+
+      case "/api/emu/directory/fetch": {
+        // Obserwowani konta sesji razem z imionami (full_name) → słownik.
+        const username = parseUsername(u.searchParams.get("username"));
+        const limit = Math.min(Math.max(1, parseInt(u.searchParams.get("limit"), 10) || 2000), 2000);
+        const session = readSession(req, true);
+        return runJob(req, res, u, `słownik imion @${username}`, async (trace) => {
+          trace.log("info", `Pobieram obserwowanych @${username} z imionami (limit ${limit}).`);
+          const list = await fetchFriendList(trace, username, "following", session, limit);
+          const count = android.directory.addPeople(list.fullNames || Object.fromEntries(list.users.map((x) => [x, ""])), `obserwowani @${list.username}`);
+          const resolved = android.reresolveAll();
+          trace.log("info", `Słownik: ${count} osób; rozpoznano nick w ${resolved} wpisach.`);
+          return { ok: true, count, resolved, fetched: list.users.length, truncated: list.truncated };
+        });
+      }
+
+      case "/api/emu/directory/alias": {
+        try {
+          android.directory.setAlias(u.searchParams.get("name"), u.searchParams.get("username"));
+          const resolved = android.reresolveAll();
+          return sendJson(req, res, 200, { ok: true, resolved });
+        } catch (e) {
+          return sendJson(req, res, 400, { ok: false, error: { code: "BAD_REQUEST", message: e.message } });
+        }
+      }
+
+      case "/api/emu/directory/clear":
+        android.directory.clearPeople();
+        return sendJson(req, res, 200, { ok: true, resolved: android.reresolveAll() });
+
       case "/api/emu/shot":
       case "/api/emu/screen": {
         try {
@@ -494,6 +550,7 @@ const server = http.createServer(async (req, res) => {
 
 /** Uruchamia nasłuch (wywoływane przy `node api/server.js` i z sidecara Tauri). */
 function start() {
+  emuSchedule.startScheduler();
   const extensionPort = Number(process.env.OSINT_EXTENSION_PORT) || 17654;
   extensionBridge.listener.on("error", (e) => {
     log(`Połączenie rozszerzenia niedostępne na porcie ${extensionPort} (${e.code}). Zamknij inne instancje OSINT-IG.`);

@@ -59,6 +59,100 @@ export interface EmuItem {
   caption: string
   link: string
   linkSource: string
+  /** Nick ustalony ze słownika imion (pusty, gdy nie rozpoznano). */
+  username?: string
+  resolveMethod?: string
+  candidates?: string[]
+  /** Koniec poprzedniego przeglądu: polubienie nastąpiło między likedAfter a seenAt. */
+  likedAfter?: string | null
+  sightings?: number
+}
+
+/** Klucz osoby: rozpoznany nick, a gdy go brak — nazwa z ekranu. */
+export const personKey = (i: Pick<EmuItem, "username" | "actor">) => (i.username || i.actor).toLowerCase()
+export const personLabel = (i: Pick<EmuItem, "username" | "actor">) => (i.username ? `@${i.username}` : i.actor)
+
+export interface EmuScheduleConfig {
+  enabled: boolean
+  everyMinutes: number
+  fromHour: number
+  toHour: number
+  serial: string
+  avd: string
+  closeAfter: boolean
+  max: number
+  minWait: number
+  maxWait: number
+  openTab: boolean
+  copyLinks: boolean
+  dailyMaxReels: number
+}
+
+export interface EmuScheduleRun {
+  startedAt: string
+  endedAt?: string
+  reason: string
+  scanned: number
+  found: number
+  withFriends: number
+  stopReason: string
+  error: string
+  device: string
+  launchedEmulator: boolean
+}
+
+export interface EmuSchedule {
+  config: EmuScheduleConfig
+  nextAt: string | null
+  phase: string
+  day: string
+  todayScanned: number
+  history: EmuScheduleRun[]
+  busy: boolean
+  inWindow: boolean
+}
+
+export interface EmuDirectory {
+  count: number
+  aliases: Record<string, string>
+  source: string
+  updatedAt: string | null
+}
+
+export const fetchSchedule = () => emuGet<{ schedule: EmuSchedule }>("/api/emu/schedule").then((r) => r.schedule)
+export function saveSchedule(c: Partial<EmuScheduleConfig>) {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(c)) q.set(k, typeof v === "boolean" ? (v ? "1" : "0") : String(v))
+  return emuGet<{ schedule: EmuSchedule }>(`/api/emu/schedule/save?${q}`).then((r) => r.schedule)
+}
+export const runScheduleNow = () => emuGet<{ schedule: EmuSchedule }>("/api/emu/schedule/run").then((r) => r.schedule)
+
+export const fetchDirectory = () => emuGet<{ directory: EmuDirectory }>("/api/emu/directory").then((r) => r.directory)
+export const setAlias = (name: string, username: string) =>
+  emuGet<{ resolved: number }>(`/api/emu/directory/alias?name=${encodeURIComponent(name)}&username=${encodeURIComponent(username)}`)
+export const clearDirectory = () => emuGet("/api/emu/directory/clear")
+
+/** Pobiera obserwowanych konta sesji z imionami i buduje słownik (zadanie widoczne w panelu aktywności). */
+export async function buildDirectoryFromSession(): Promise<{ count: number; resolved: number } | null> {
+  const { session } = getState()
+  if (!session.cookie || !session.account) {
+    log("warn", "app", "Najpierw połącz i zweryfikuj sesję IG (zakładka Sesja IG).")
+    return null
+  }
+  const { id, signal } = startJob("list", `Słownik imion: obserwowani @${session.account}`, session.account)
+  try {
+    const r = await streamJob<{ count: number; resolved: number; fetched: number; truncated: boolean }>(
+      `/api/emu/directory/fetch?username=${encodeURIComponent(session.account)}&limit=2000`,
+      { signal, session: session.cookie, onEvent: (ev) => jobEvent(id, ev), onStart: (s) => setJobTrace(id, s.traceId) }
+    )
+    log("ok", "app", `Słownik imion: ${r.count} osób${r.truncated ? " (limit 2000)" : ""}; rozpoznano nick w ${r.resolved} wpisach.`, { jobId: id })
+    finishJob(id, "ok")
+    return r
+  } catch (e) {
+    const body = e instanceof AppError ? e.body : { code: "CLIENT_ERROR", message: String(e), hint: null }
+    finishJob(id, body.code === "CANCELLED" ? "cancelled" : "error", body.code === "CANCELLED" ? undefined : body)
+    return null
+  }
 }
 
 export interface EmuDiagnosis {
@@ -113,7 +207,7 @@ export interface EmuReel {
   link: string
   shot: string
   seenAt: string
-  people: { actor: string; action: EmuItem["action"]; others: number; isUsername: boolean }[]
+  people: { actor: string; username?: string; action: EmuItem["action"]; others: number; isUsername: boolean }[]
 }
 
 export function groupByReel(items: EmuItem[]): EmuReel[] {
@@ -122,33 +216,38 @@ export function groupByReel(items: EmuItem[]): EmuReel[] {
     let r = map.get(it.reelKey)
     if (!r) map.set(it.reelKey, (r = { reelKey: it.reelKey, owner: it.owner, caption: it.caption, link: it.link, shot: it.shot, seenAt: it.seenAt, people: [] }))
     if (it.link && !r.link) r.link = it.link
-    r.people.push({ actor: it.actor, action: it.action, others: it.others, isUsername: it.isUsername })
+    r.people.push({ actor: it.actor, username: it.username, action: it.action, others: it.others, isUsername: it.isUsername })
   }
   return [...map.values()].sort((a, b) => b.seenAt.localeCompare(a.seenAt))
 }
 
 export interface EmuFriend {
-  actor: string
-  isUsername: boolean
+  key: string
+  label: string
+  /** Rozpoznany nick (link do profilu). */
+  username: string
+  /** Wszystkie nazwy, pod którymi IG pokazał tę osobę. */
+  names: string[]
   entries: EmuItem[]
 }
 
 export function groupByFriend(items: EmuItem[]): EmuFriend[] {
   const map = new Map<string, EmuFriend>()
   for (const it of items) {
-    const k = it.actor.toLowerCase()
+    const k = personKey(it)
     let f = map.get(k)
-    if (!f) map.set(k, (f = { actor: it.actor, isUsername: it.isUsername, entries: [] }))
+    if (!f) map.set(k, (f = { key: k, label: personLabel(it), username: it.username || "", names: [], entries: [] }))
+    if (!f.names.includes(it.actor)) f.names.push(it.actor)
     f.entries.push(it)
   }
   for (const f of map.values()) f.entries.sort((a, b) => b.seenAt.localeCompare(a.seenAt))
-  return [...map.values()].sort((a, b) => b.entries.length - a.entries.length || a.actor.localeCompare(b.actor))
+  return [...map.values()].sort((a, b) => b.entries.length - a.entries.length || a.label.localeCompare(b.label))
 }
 
 export function itemsCsv(items: EmuItem[]): string {
   return csv([
-    ["znajomy", "akcja", "i_inni", "autor_rolki", "link_do_rolki", "opis", "zobaczono", "tekst_z_ekranu"],
-    ...items.map((i) => [i.actor, i.action, i.others || "", i.owner, i.link, i.caption, i.seenAt, i.sourceText]),
+    ["znajomy_nick", "nazwa_na_ekranie", "rozpoznanie", "akcja", "i_inni", "autor_rolki", "link_do_rolki", "opis", "polubione_po", "zobaczono_pierwszy_raz", "zobaczono_ostatnio", "ile_razy", "tekst_z_ekranu"],
+    ...items.map((i) => [i.username ?? "", i.actor, i.resolveMethod ?? "", i.action, i.others || "", i.owner, i.link, i.caption, i.likedAfter ?? "", i.seenAt, i.lastSeenAt, i.sightings ?? 1, i.sourceText]),
   ])
 }
 
