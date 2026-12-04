@@ -411,3 +411,72 @@ export async function fetchCommentsFromSession(items: EmuItem[], pages = 5): Pro
   log(added ? "ok" : "info", "app", `Komentarze znajomych: ${added} nowych z ${reels.length} rolek.`)
   return added
 }
+
+/* ---------------------------------- Baza znajomych ---------------------------------- */
+
+export const fetchPeople = () => emuGet<{ people: Record<string, string> }>("/api/emu/directory/people").then((r) => r.people)
+
+export interface PersonSummary {
+  key: string
+  username: string
+  fullName: string
+  names: string[]
+  likes: number
+  shares: number
+  comments: number
+  /** Liczba różnych rolek, przy których pojawiła się osoba. */
+  reels: number
+  /** Autorzy rolek, z którymi wchodzi w interakcje: najczęstsi pierwsi. */
+  authors: { owner: string; n: number }[]
+  first: string
+  last: string
+  rows: EmuActivity[]
+  /** Osoba tylko ze słownika obserwowanych, bez zebranej aktywności. */
+  empty: boolean
+}
+
+/** Grupuje aktywność po osobie; opcjonalnie dokłada obserwowanych bez aktywności. */
+export function buildPeople(rows: EmuActivity[], directory: Record<string, string> = {}, includeEmpty = false): PersonSummary[] {
+  const map = new Map<string, PersonSummary>()
+  for (const r of rows) {
+    const key = r.username || `?${r.label}`
+    let p = map.get(key)
+    if (!p) {
+      map.set(key, (p = { key, username: r.username, fullName: r.username ? directory[r.username] ?? "" : "", names: [], likes: 0, shares: 0,
+        comments: 0, reels: 0, authors: [], first: r.time, last: r.time, rows: [], empty: false }))
+    }
+    p.rows.push(r)
+    for (const n of r.names) if (!p.names.includes(n)) p.names.push(n)
+    if (r.actions.some((a) => a.action === "polubił")) p.likes++
+    if (r.actions.some((a) => a.action === "udostępnił")) p.shares++
+    p.comments += r.comments.length
+    const times = [...r.actions.map((a) => a.seenAt), ...r.comments.map((c) => c.at ?? c.firstSeenAt), r.time].filter(Boolean).sort()
+    if (times[0] < p.first) p.first = times[0]
+    if (times.at(-1)! > p.last) p.last = times.at(-1)!
+  }
+  for (const p of map.values()) {
+    p.reels = new Set(p.rows.map((r) => r.reelKey)).size
+    const a = new Map<string, number>()
+    for (const r of p.rows) if (r.owner) a.set(r.owner, (a.get(r.owner) ?? 0) + 1)
+    p.authors = [...a.entries()].map(([owner, n]) => ({ owner, n })).sort((x, y) => y.n - x.n)
+    p.rows.sort((x, y) => y.time.localeCompare(x.time))
+  }
+  if (includeEmpty) {
+    for (const [u, fullName] of Object.entries(directory)) {
+      if (map.has(u)) continue
+      map.set(u, { key: u, username: u, fullName, names: [], likes: 0, shares: 0, comments: 0, reels: 0, authors: [], first: "", last: "", rows: [], empty: true })
+    }
+  }
+  return [...map.values()]
+}
+
+/* Wybór osoby przy przejściu do „Bazy znajomych” z innej zakładki. */
+let pendingPerson: string | null = null
+export function takePendingPerson() {
+  const p = pendingPerson
+  pendingPerson = null
+  return p
+}
+export function setPendingPerson(key: string) {
+  pendingPerson = key
+}

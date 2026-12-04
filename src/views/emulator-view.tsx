@@ -34,6 +34,7 @@ import {
   activityRows,
   fetchComments,
   fetchCommentsFromSession,
+  setPendingPerson,
   type EmuActivity,
   type EmuComments,
   type EmuDiagnosis,
@@ -41,7 +42,7 @@ import {
   type EmuStatus,
 } from "@/lib/emulator"
 import { downloadText } from "@/lib/exporters"
-import { ActivityLine, Ext, LinkCell, NamesPanel, SchedulePanel, Timeline } from "@/views/emulator-extras"
+import { ActivityLine, LinkCell, NamesPanel, SchedulePanel, Timeline } from "@/views/emulator-extras"
 import { navigate, useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
 
@@ -402,7 +403,9 @@ function Results({ items, comments, reload }: { items: EmuItem[]; comments: EmuC
                     <div className="flex w-52 shrink-0 flex-col">
                       <div className="flex items-baseline gap-2">
                         {p.username ? (
-                          <Ext url={`https://www.instagram.com/${p.username}/`}>@{p.username}</Ext>
+                          <button className="font-semibold hover:underline" title="Otwórz kartę w Bazie znajomych" onClick={() => { setPendingPerson(p.username); navigate("people") }}>
+                            @{p.username}
+                          </button>
                         ) : (
                           <span className="font-semibold" title="Nie rozpoznano nicku — przypisz go w panelu „Imiona → nicki”">
                             {p.label} <span className="text-status-warn">?</span>

@@ -109,4 +109,4 @@ function isKnown(u) {
   return Object.hasOwn(dir.people, k) || Object.values(dir.aliases).includes(k);
 }
 
-module.exports = { norm, resolve, addPeople, setAlias, clearPeople, summary, isKnown, fullNameOf: (u) => dir.people[u] || "" };
+module.exports = { norm, resolve, addPeople, setAlias, clearPeople, summary, isKnown, people: () => ({ ...dir.people }), fullNameOf: (u) => dir.people[u] || "" };

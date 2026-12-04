@@ -503,6 +503,9 @@ const server = http.createServer(async (req, res) => {
       case "/api/emu/directory":
         return sendJson(req, res, 200, { ok: true, directory: android.directory.summary() });
 
+      case "/api/emu/directory/people":
+        return sendJson(req, res, 200, { ok: true, people: android.directory.people() });
+
       case "/api/emu/directory/fetch": {
         // Obserwowani konta sesji razem z imionami (full_name) → słownik.
         const username = parseUsername(u.searchParams.get("username"));

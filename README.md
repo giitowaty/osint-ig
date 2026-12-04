@@ -38,6 +38,15 @@ znajomych ją **polubił / udostępnił / skomentował** — razem z autorem, op
 - Endpointy: `/api/emu/status|start|stop|results|clear|link|diagnose|screen|shot|launch`,
   `/api/emu/schedule[/save|/run]`, `/api/emu/directory[/fetch|/alias|/clear]`, `/api/emu/comments[/fetch]`.
 
+## Baza znajomych (zakładka *Sieć → Baza znajomych*, `#/people`)
+
+Panel wszystkich kont, o których moduł emulatora coś zebrał. Po lewej lista (szukaj po nicku/imieniu, sortuj:
+ostatnio aktywni / najwięcej interakcji / alfabetycznie, filtr: z komentarzami / bez nicku; opcjonalnie też
+obserwowani bez aktywności). Po prawej karta osoby: nick, imię i nazwisko, liczby (polubienia, komentarze,
+udostępnienia, rolki, autorzy, pierwsza/ostatnia aktywność), **czyje rolki lubi najczęściej**, mapa aktywności
+dzień × godzina, **wszystkie komentarze** (treść, godzina, link do rolki) i pełna historia; przyciski: profil IG,
+analiza profilu w OSINT-IG, CSV tej osoby. Kliknięcie nicku w zakładce Emulator otwiera jego kartę.
+
 ## Linki do rolek z sesji IG (backend)
 
 `GET /api/reels/user?username=<nick>&limit=12` (ostatnie rolki profilu) i `GET /api/reels/likers?reel=<link|kod>`

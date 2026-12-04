@@ -376,7 +376,7 @@ export function NamesPanel({ items, reload }: { items: EmuItem[]; reload: () => 
 
 const DAYS = ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"]
 
-function Heatmap({ dates }: { dates: string[] }) {
+export function Heatmap({ dates }: { dates: string[] }) {
   const { grid, max } = React.useMemo(() => {
     const g = Array.from({ length: 7 }, () => Array(24).fill(0) as number[])
     for (const s of dates) {
@@ -387,7 +387,7 @@ function Heatmap({ dates }: { dates: string[] }) {
   }, [dates])
   return (
     <div className="overflow-x-auto">
-      <div className="grid min-w-[520px] grid-cols-[2rem_repeat(24,minmax(0,1fr))] gap-0.5 text-[10px] text-muted-foreground">
+      <div className="grid min-w-[300px] grid-cols-[1.6rem_repeat(24,minmax(0,1fr))] gap-0.5 text-[10px] text-muted-foreground">
         <span />
         {Array.from({ length: 24 }, (_, h) => (
           <span key={h} className="text-center">

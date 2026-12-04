@@ -31,6 +31,7 @@ import { EmulatorView } from "@/views/emulator-view"
 import { InfluenceView } from "@/views/influence-view"
 import { NetworkView } from "@/views/network-view"
 import { OverviewView } from "@/views/overview-view"
+import { PeopleView } from "@/views/people-view"
 import { SessionView } from "@/views/session-view"
 import { ToolsView } from "@/views/tools-view"
 
@@ -45,6 +46,7 @@ const VIEW_TITLE: Record<View, string> = {
   tools: "Narzędzia",
   compare: "Porównanie",
   emulator: "Emulator · rolki znajomych",
+  people: "Baza znajomych",
 }
 
 function RunningIndicator() {
@@ -194,6 +196,8 @@ function CurrentView() {
       return <CompareView />
     case "emulator":
       return <EmulatorView />
+    case "people":
+      return <PeopleView />
   }
 }
 

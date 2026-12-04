@@ -13,6 +13,7 @@ import {
   LayoutDashboardIcon,
   MedalIcon,
   MonitorSmartphoneIcon,
+  ContactIcon,
   MoreHorizontalIcon,
   RotateCwIcon,
   SearchIcon,
@@ -350,6 +351,7 @@ export function AppSidebar({ onCommand }: { onCommand: () => void }) {
               <NavItem view="influence" icon={MedalIcon} label="Wpływ i centralność" />
               <NavItem view="compare" icon={ColumnsIcon} label="Porównanie profili" />
               <NavItem view="emulator" icon={MonitorSmartphoneIcon} label="Emulator · rolki znajomych" />
+              <NavItem view="people" icon={ContactIcon} label="Baza znajomych" />
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
