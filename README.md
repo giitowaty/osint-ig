@@ -6,6 +6,23 @@ styl Sera) oraz **aplikacja desktop** (Tauri 2) z wbudowanym silnikiem. Dane
 pobiera lokalny **backend w Node bez zależności runtime**, który obchodzi CORS,
 dokłada nagłówki wymagane przez Instagram i strumieniuje postęp na żywo.
 
+## Emulator · rolki znajomych (zakładka *Sieć → Emulator · rolki znajomych*, `#/emulator`)
+
+Automat na emulatorze Androida (albo telefonie przez USB): w aplikacji Instagram, na koncie, na które **sam się
+logujesz w oknie emulatora**, przewija **Rolki → Znajomi** i zapisuje to, co IG pokazuje nad rolką — kto ze
+znajomych ją **polubił / udostępnił / skomentował** — razem z autorem, opisem, **linkiem** i zrzutem ekranu.
+
+- Sterowanie przez `adb` (`uiautomator dump` do czytania ekranu, `input swipe` do przewijania), bez dodatkowych
+  bibliotek. adb szukane w `OSINT_ADB`, PATH, `ANDROID_HOME` i domyślnym katalogu SDK; lista AVD i ich start z UI.
+- Każda rolka „oglądana” losowy czas (domyślnie 4–11 s), przewijanie z losowym ruchem palca.
+- Link: *Udostępnij → Kopiuj link* i odczyt schowka komputera (emulator domyślnie go synchronizuje). Gdy się nie
+  uda — przycisk **Uzupełnij linki** (sesja IG: szuka rolki wśród rolek autora po opisie) albo wklejenie ręczne.
+- Program niczego nie lajkuje ani nie obserwuje; przerywa, gdy Instagram nie jest na pierwszym planie.
+- Wyniki: wg znajomego i wg rolki, eksport CSV/JSON; zapis w `~/.osint-ig/emulator/` (`OSINT_DATA_DIR`).
+- **„Co program widzi na ekranie?”** — zrzut tekstów z ekranu + wynik parsera; gdy IG zmieni wygląd/teksty,
+  tu widać, co trzeba dopasować (`api/android.js`: `parseSocial`, `parseScreen`).
+- Endpointy: `/api/emu/status|start|stop|results|clear|link|diagnose|screen|shot|launch`.
+
 ## Polubienia rolek (zakładka *Sieć → Polubienia rolek*, `#/likes`)
 
 Kto z Twoich znajomych polubił jaką rolkę — z linkiem do każdej rolki.

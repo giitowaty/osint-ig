@@ -27,6 +27,7 @@ import { ActivityView } from "@/views/activity-view"
 import { AudienceView } from "@/views/audience-view"
 import { CompareView } from "@/views/compare-view"
 import { ContentView } from "@/views/content-view"
+import { EmulatorView } from "@/views/emulator-view"
 import { InfluenceView } from "@/views/influence-view"
 import { LikesView } from "@/views/likes-view"
 import { NetworkView } from "@/views/network-view"
@@ -45,6 +46,7 @@ const VIEW_TITLE: Record<View, string> = {
   tools: "Narzędzia",
   compare: "Porównanie",
   likes: "Polubienia rolek",
+  emulator: "Emulator · rolki znajomych",
 }
 
 function RunningIndicator() {
@@ -194,6 +196,8 @@ function CurrentView() {
       return <CompareView />
     case "likes":
       return <LikesView />
+    case "emulator":
+      return <EmulatorView />
   }
 }
 

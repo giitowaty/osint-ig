@@ -25,6 +25,7 @@ const {
   fetchProfileUser, fetchFriendList, fetchFollowersPage, fetchWhoami, usersFromResponse, cooldownState, resetCooldown, UA,
 } = require("./instagram");
 const { parseReelRef, fetchReelLikers, fetchUserReels } = require("./reels");
+const android = require("./android");
 const {
   buildPayload, buildPayloadTraced, normalizePosts, collectConnections, estimateAudience,
 } = require("./normalize");
@@ -260,7 +261,8 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://localhost");
   const t0 = Date.now();
   res.on("finish", () => {
-    if (u.pathname.startsWith("/api/") && u.pathname !== "/api/img" && !u.pathname.startsWith("/api/extension/")) {
+    if (u.pathname.startsWith("/api/") && u.pathname !== "/api/img" && !u.pathname.startsWith("/api/extension/") &&
+      !/^\/api\/emu\/(status|screen|shot|results)$/.test(u.pathname)) {
       log(`${req.method} ${u.pathname}${u.search.replace(/url=[^&]+/, "url=…")} → ${res.statusCode} ${Date.now() - t0}ms`);
     }
   });
@@ -391,6 +393,85 @@ const server = http.createServer(async (req, res) => {
         const limit = Math.min(Math.max(1, parseInt(u.searchParams.get("limit"), 10) || 1000), 5000);
         const session = readSession(req, true);
         return runJob(req, res, u, `likers ${ref.code || ref.id}`, (trace) => fetchReelLikers(trace, ref, session, limit));
+      }
+
+      /* ---- Emulator Androida: przeglądanie Rolki → Znajomi (api/android.js) ---- */
+      case "/api/emu/status": {
+        const adbInfo = await android.adbInfo();
+        let devices = [];
+        let deviceError = "";
+        if (adbInfo.ok) {
+          try { devices = await android.listDevices(); } catch (e) { deviceError = e.message; }
+        }
+        const avds = u.searchParams.get("avds") === "1" ? await android.listAvds() : undefined;
+        return sendJson(req, res, 200, { ok: true, adb: adbInfo, devices, deviceError, avds, run: android.status() });
+      }
+
+      case "/api/emu/launch": {
+        try { android.launchAvd(u.searchParams.get("avd")); } catch (e) {
+          return sendJson(req, res, 400, { ok: false, error: { code: "BAD_REQUEST", message: e.message } });
+        }
+        log(`Emulator: uruchamiam AVD ${u.searchParams.get("avd")}`);
+        return sendJson(req, res, 200, { ok: true });
+      }
+
+      case "/api/emu/start": {
+        try {
+          const q = u.searchParams;
+          const st = android.start({ serial: q.get("serial"), max: q.get("max"), openTab: q.get("openTab") === "1",
+            copyLinks: q.get("copyLinks") === "1", minWait: Number(q.get("minWait")) * 1000, maxWait: Number(q.get("maxWait")) * 1000 });
+          log(`Emulator: start przeglądania rolek znajomych (${q.get("serial")})`);
+          return sendJson(req, res, 200, { ok: true, run: st });
+        } catch (e) {
+          return sendJson(req, res, 400, { ok: false, error: { code: "BAD_REQUEST", message: e.message } });
+        }
+      }
+
+      case "/api/emu/stop":
+        android.stop();
+        return sendJson(req, res, 200, { ok: true, run: android.status() });
+
+      case "/api/emu/results":
+        return sendJson(req, res, 200, { ok: true, items: android.getItems() });
+
+      case "/api/emu/clear":
+        android.clearItems();
+        return sendJson(req, res, 200, { ok: true });
+
+      case "/api/emu/link": {
+        try {
+          const n = android.setLink(String(u.searchParams.get("reelKey") || ""), String(u.searchParams.get("link") || ""));
+          return sendJson(req, res, 200, { ok: true, updated: n });
+        } catch (e) {
+          return sendJson(req, res, 400, { ok: false, error: { code: "BAD_REQUEST", message: e.message } });
+        }
+      }
+
+      case "/api/emu/diagnose": {
+        try {
+          return sendJson(req, res, 200, { ok: true, ...(await android.diagnose(u.searchParams.get("serial"))) });
+        } catch (e) {
+          return sendJson(req, res, 500, { ok: false, error: { code: "EMU_ERROR", message: e.message } });
+        }
+      }
+
+      case "/api/emu/shot":
+      case "/api/emu/screen": {
+        try {
+          let png;
+          if (u.pathname === "/api/emu/shot") {
+            const f = android.shotPath(u.searchParams.get("id"));
+            if (!f || !fs.existsSync(f)) { res.writeHead(404, corsHeaders(req)); return res.end(); }
+            png = fs.readFileSync(f);
+          } else {
+            png = await android.screencap(android.checkSerial(u.searchParams.get("serial")));
+          }
+          res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "cross-origin", ...corsHeaders(req) });
+          return res.end(png);
+        } catch (e) {
+          res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8", ...corsHeaders(req) });
+          return res.end(e.message);
+        }
       }
 
       case "/api/img":
