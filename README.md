@@ -84,6 +84,12 @@ u niej częściej niż średnio w bazie (np. „2.4×”), najczęstsze tagi i l
 - Endpointy: `/api/ai/status`, `/api/ai/config/save`, `/api/ai/estimate?person=`, `/api/ai/start?person=&label=` (sesja opcjonalnie w `x-ig-cookies`),
   `/api/ai/stop`, `/api/ai/results`, `/api/ai/prompts`, `/api/ai/presets`, `/api/ai/preset/apply|save|delete`, `/api/ai/pull?kind=ollama|whisper&name=`, `/api/ai/frame`, `/api/ai/forget`.
 
+## Wideo-prezentacja
+
+`bash scripts/demo-video/render.sh` nagrywa ~60-sekundowe demo (Playwright, 1920×1080, 30 kl./s, napisy w obrazie)
+na danych pokazowych z `scripts/demo-video/data/` i zapisuje `demo-prezentacja.mp4` w katalogu projektu.
+Wymaga `npm run build`, Playwright z Chromium i ffmpeg. Sceny, napisy i pauzy zmienia się w `scripts/demo-video/record.cjs`.
+
 ## Linki do rolek z sesji IG (backend)
 
 `GET /api/reels/user?username=<nick>&limit=12` (ostatnie rolki profilu) i `GET /api/reels/likers?reel=<link|kod>`
