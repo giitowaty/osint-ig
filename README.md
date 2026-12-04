@@ -16,28 +16,17 @@ znajomych ją **polubił / udostępnił / skomentował** — razem z autorem, op
   bibliotek. adb szukane w `OSINT_ADB`, PATH, `ANDROID_HOME` i domyślnym katalogu SDK; lista AVD i ich start z UI.
 - Każda rolka „oglądana” losowy czas (domyślnie 4–11 s), przewijanie z losowym ruchem palca.
 - Link: *Udostępnij → Kopiuj link* i odczyt schowka komputera (emulator domyślnie go synchronizuje). Gdy się nie
-  uda — przycisk **Uzupełnij linki** (sesja IG: szuka rolki wśród rolek autora po opisie) albo wklejenie ręczne.
+  uda — przycisk **Uzupełnij linki** (sesja IG: szuka rolki wśród rolek autora po opisie, `/api/reels/user`) albo wklejenie ręczne.
 - Program niczego nie lajkuje ani nie obserwuje; przerywa, gdy Instagram nie jest na pierwszym planie.
 - Wyniki: wg znajomego i wg rolki, eksport CSV/JSON; zapis w `~/.osint-ig/emulator/` (`OSINT_DATA_DIR`).
 - **„Co program widzi na ekranie?”** — zrzut tekstów z ekranu + wynik parsera; gdy IG zmieni wygląd/teksty,
   tu widać, co trzeba dopasować (`api/android.js`: `parseSocial`, `parseScreen`).
 - Endpointy: `/api/emu/status|start|stop|results|clear|link|diagnose|screen|shot|launch`.
 
-## Polubienia rolek (zakładka *Sieć → Polubienia rolek*, `#/likes`)
+## Linki do rolek z sesji IG (backend)
 
-Kto z Twoich znajomych polubił jaką rolkę — z linkiem do każdej rolki.
-
-- **Źródła rolek**: wklejone linki (`https://www.instagram.com/reel/KOD/`, z telefonu: *Udostępnij → Kopiuj link*)
-  albo ostatnie rolki wskazanych profili (np. wszystkich z sesji badawczej, 1–60 na profil).
-- **Znajomi**: obserwowani przez konto sesji (jedno kliknięcie), profile z sesji badawczej albo wklejona lista.
-- Dla każdej rolki backend pobiera listę polubień (`/api/reels/likers`) i krzyżuje ją ze znajomymi. Dodatkowo
-  liczą się osoby, które IG sam wskazuje przy rolce („Lubi to: X i inni” → `top_likers`), oznaczone jako **IG**.
-- Wyniki **wg znajomego** (kto → linki do polubionych rolek) i **wg rolki** (rolka → kto ze znajomych polubił),
-  filtr, eksport **CSV/JSON**; zapis lokalny w IndexedDB (bez ciasteczek).
-- Wymaga sesji IG; między rolkami losowa pauza 2–8 s, przy limicie/checkpoincie skan sam się zatrzymuje.
-- **Wyświetleń** konkretnych osób IG nie udostępnia (tylko licznik) — moduł zbiera wyłącznie polubienia.
-  IG zwraca do ~1000 ostatnich polubień rolki; przy większych rolkach lista jest niepełna (widać to w wynikach).
-- Endpointy: `GET /api/reels/likers?reel=<link|kod>`, `GET /api/reels/user?username=<nick>&limit=12`.
+`GET /api/reels/user?username=<nick>&limit=12` (ostatnie rolki profilu) i `GET /api/reels/likers?reel=<link|kod>`
+(lista polubień rolki) — używane przez zakładkę *Emulator* do uzupełniania brakujących linków.
 
 ## Nowe w 0.5
 

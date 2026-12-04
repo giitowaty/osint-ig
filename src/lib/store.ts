@@ -16,7 +16,6 @@ export type View =
   | "session"
   | "tools"
   | "compare"
-  | "likes"
   | "emulator"
 
 export const PROFILE_VIEWS: View[] = ["overview", "content", "audience"]
