@@ -47,6 +47,12 @@ udostępnienia, rolki, autorzy, pierwsza/ostatnia aktywność), **czyje rolki lu
 dzień × godzina, **wszystkie komentarze** (treść, godzina, link do rolki) i pełna historia; przyciski: profil IG,
 analiza profilu w OSINT-IG, CSV tej osoby. Kliknięcie nicku w zakładce Emulator otwiera jego kartę.
 
+## Wyszukiwarka komentarzy (w *Bazie znajomych*)
+
+**Szukaj w komentarzach** przeszukuje wszystkie zebrane komentarze znajomych (opcjonalnie też opisy, transkrypcje i streszczenia
+rolek). Bez znaczenia wielkość liter i polskie znaki; kilka słów = wszystkie muszą wystąpić, `"fraza"` = dokładnie, `-słowo` = wyklucz.
+Filtr osoby i okresu, podświetlenie trafień, kliknięcie nicku otwiera kartę osoby, eksport wyników do CSV.
+
 ## Analiza AI śladu osoby (w *Bazie znajomych*)
 
 Po zatrzymaniu przeglądania najedź na osobę na liście → **Analizuj AI**. Program najpierw pokazuje **szacowany czas**
@@ -66,12 +72,17 @@ u niej częściej niż średnio w bazie (np. „2.4×”), najczęstsze tagi i l
 - **Lekko**: nic nie jest wymagane. Bez Ollamy działa klasyfikator słów kluczowych, bez ffmpeg — miniatura/zrzut, bez whispera — bez mowy.
   Przycisk **Silnik AI** pokazuje sprzęt, dobiera model (`gemma3:4b` na zwykłym komputerze, `qwen2.5vl:7b` przy karcie z ≥8 GB,
   `gemma3:1b` przy małej ilości RAM) i pozwala pobrać go jednym kliknięciem (oraz model whisper `ggml-base.bin`).
+- **Instrukcje modelu i presety** (*Baza znajomych → Instrukcje AI*): edytowalne wskazówki dla analizy rolki i dla podsumowania osoby,
+  przykłady odpowiedzi (wł./wył.), włączanie/wyłączanie tematów i własne tematy ze słowami kluczowymi. Wbudowane presety:
+  *Domyślny*, *Szybki (słabszy komputer)*, *Szczegółowy*, *Marki i produkty*, *Miejsca i podróże*; własne presety można zapisać,
+  nadpisać, usunąć oraz wyeksportować/zaimportować jako plik JSON. Stałe (nieedytowalne) są: rola i format JSON oraz zasady
+  nadrzędne doklejane zawsze na końcu. Podgląd pokazuje dokładnie to, co dostaje model.
 - Każda rolka jest analizowana raz (pamięć w `~/.osint-ig/ai/analyses.json`); wideo i audio są kasowane po analizie, zostają małe klatki JPG.
 - Szacunek czasu uczy się z pomiarów na tym komputerze (`timings.json`). Analiza nie startuje, gdy emulator przewija rolki, a harmonogram czeka, aż analiza się skończy.
 - Lista tematów opisuje treść rolek; model ma zakaz wnioskowania o cechach wrażliwych osób (poglądy, religia, zdrowie, orientacja, pochodzenie).
   Zakładka Znajomi to próbka polubień — profil jest wskazówką, nie pełnym obrazem.
 - Endpointy: `/api/ai/status`, `/api/ai/config/save`, `/api/ai/estimate?person=`, `/api/ai/start?person=&label=` (sesja opcjonalnie w `x-ig-cookies`),
-  `/api/ai/stop`, `/api/ai/results`, `/api/ai/pull?kind=ollama|whisper&name=`, `/api/ai/frame`, `/api/ai/forget`.
+  `/api/ai/stop`, `/api/ai/results`, `/api/ai/prompts`, `/api/ai/presets`, `/api/ai/preset/apply|save|delete`, `/api/ai/pull?kind=ollama|whisper&name=`, `/api/ai/frame`, `/api/ai/forget`.
 
 ## Linki do rolek z sesji IG (backend)
 

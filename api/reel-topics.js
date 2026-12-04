@@ -46,6 +46,41 @@ const KINDS = ["mem", "poradnik", "vlog", "reklama", "muzyka", "taniec", "skecz"
 const TONES = ["zabawny", "informacyjny", "motywacyjny", "relaksujący", "emocjonalny", "poważny", "kontrowersyjny", "inne"];
 
 const TOPIC_IDS = TOPICS.map((t) => t.id);
+
+/* Własne tematy użytkownika: opisują treść rolek. Odrzucamy nazwy, które
+ * zamieniłyby listę w etykiety cech wrażliwych osób. */
+const SENSITIVE = /(polity|poglad|prawic|lewic|partia|religi|wyznani|wiara|zdrow|chorob|depres|smut|nastroj|psychi|orientac|gej|lesbi|homo|lgbt|seks|sex|randk|szuka (zwiazk|partner)|singiel|samotn|etnic|rasa|narodowo|pochodzen)/;
+
+function slug(label) {
+  return "u_" + fold(label).replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 24);
+}
+
+/** Sprawdza i normalizuje własne tematy: [{label, kw: [...]}] → [{id, label, kw, custom: true}]. */
+function cleanCustomTopics(list) {
+  if (!Array.isArray(list)) throw new Error("Własne tematy: oczekiwana lista.");
+  if (list.length > 15) throw new Error("Maksymalnie 15 własnych tematów.");
+  const out = [];
+  for (const t of list) {
+    const label = String((t && t.label) || "").trim().slice(0, 40);
+    if (!label) continue;
+    if (SENSITIVE.test(fold(label))) {
+      throw new Error(`Temat „${label}” dotyczy cech wrażliwych osób (poglądy, zdrowie, życie intymne, pochodzenie) — takich kategorii lista nie obsługuje.`);
+    }
+    const kw = (Array.isArray(t.kw) ? t.kw : String(t.kw || "").split(","))
+      .map((k) => fold(k).trim()).filter((k) => k.length >= 2).slice(0, 30);
+    const id = slug(label);
+    if (id === "u_" || out.some((x) => x.id === id)) continue;
+    out.push({ id, label, kw, custom: true });
+  }
+  return out;
+}
+
+/** Tematy w użyciu: wbudowane (bez wyłączonych) + własne; „inne” zawsze na końcu. */
+function activeTopics(cfg = {}) {
+  const off = new Set(Array.isArray(cfg.disabledTopics) ? cfg.disabledTopics : []);
+  const base = TOPICS.filter((t) => t.id !== "inne" && !off.has(t.id));
+  return [...base, ...(Array.isArray(cfg.customTopics) ? cfg.customTopics : []), TOPICS.find((t) => t.id === "inne")];
+}
 const topicLabel = (id) => (TOPICS.find((t) => t.id === id) || { label: id }).label;
 
 /** Małe litery, bez polskich znaków (łatwiejsze dopasowanie rdzeni słów). */
@@ -56,10 +91,10 @@ function fold(s) {
 const hashtags = (s) => [...new Set((String(s || "").match(/#[\p{L}\p{N}_]+/gu) || []).map((h) => h.slice(1).toLowerCase()))];
 
 /** Klasyfikacja bez AI: liczy trafienia rdzeni słów w tekście (opis, hashtagi, transkrypcja, muzyka). */
-function classifyKeywords(text) {
+function classifyKeywords(text, topicList = TOPICS) {
   const t = ` ${fold(text).replace(/#/g, " ").replace(/[_\n]+/g, " ")} `;
   const scores = [];
-  for (const topic of TOPICS) {
+  for (const topic of topicList) {
     let n = 0;
     for (const k of topic.kw) {
       // Rdzeń na początku słowa: „gym” w „gym ”, „przepis” w „przepisy”.
@@ -86,4 +121,4 @@ function classifyKeywords(text) {
   };
 }
 
-module.exports = { TOPICS, TOPIC_IDS, KINDS, TONES, topicLabel, classifyKeywords, hashtags, fold };
+module.exports = { TOPICS, TOPIC_IDS, KINDS, TONES, topicLabel, classifyKeywords, hashtags, fold, cleanCustomTopics, activeTopics, SENSITIVE };

@@ -21,6 +21,7 @@ import { Progress } from "@/components/ui/progress"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { useApiBase } from "@/hooks/use-api-base"
+import { PromptEditor } from "@/views/ai-prompts"
 import type { PersonSummary } from "@/lib/emulator"
 import {
   estimateAi,
@@ -94,28 +95,59 @@ export function useAi(): AiState {
 function Ok({ ok, children }: { ok: boolean; children: React.ReactNode }) {
   return (
     <span className="flex items-start gap-1.5">
-      {ok ? <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0 text-status-good" /> : <XCircleIcon className="mt-0.5 size-3.5 shrink-0 text-status-warn" />}
+      {ok ? (
+        <CheckCircle2Icon className="mt-0.5 size-3.5 shrink-0 text-status-good" />
+      ) : (
+        <XCircleIcon className="mt-0.5 size-3.5 shrink-0 text-status-warn" />
+      )}
       <span className="min-w-0">{children}</span>
     </span>
   )
 }
 
-export function TopicChips({ a, labels, className }: { a: ReelAnalysis; labels: AiResults["topics"]; className?: string }) {
+export function TopicChips({
+  a,
+  labels,
+  className,
+}: {
+  a: ReelAnalysis
+  labels: AiResults["topics"]
+  className?: string
+}) {
   return (
     <span className={cn("flex flex-wrap items-center gap-1", className)}>
       {a.topics.map((t, i) => (
-        <span key={t.id} className={cn("border px-1.5 py-px text-[10px]", i === 0 ? "border-primary/40 bg-primary/10 font-medium" : "text-muted-foreground")}>
+        <span
+          key={t.id}
+          className={cn(
+            "border px-1.5 py-px text-[10px]",
+            i === 0
+              ? "border-primary/40 bg-primary/10 font-medium"
+              : "text-muted-foreground"
+          )}
+        >
           {labels.find((x) => x.id === t.id)?.label ?? t.id}
         </span>
       ))}
-      {a.kind && a.kind !== "inne" && <span className="text-[10px] text-muted-foreground">· {a.kind}</span>}
+      {a.kind && a.kind !== "inne" && (
+        <span className="text-[10px] text-muted-foreground">· {a.kind}</span>
+      )}
     </span>
   )
 }
 
 /* ------------------------------- Ustawienia silnika ------------------------------- */
 
-export function AiSettings({ ai, onClose }: { ai: AiState; onClose: () => void }) {
+export function AiSettings({
+  ai,
+  onClose,
+  initialTab = "engine",
+}: {
+  ai: AiState
+  onClose: () => void
+  initialTab?: "engine" | "prompts"
+}) {
+  const [tab, setTab] = React.useState(initialTab)
   const s = ai.status
   const [cfg, setCfg] = React.useState<AiConfig | null>(s?.config ?? null)
   const [saving, setSaving] = React.useState(false)
@@ -125,12 +157,15 @@ export function AiSettings({ ai, onClose }: { ai: AiState; onClose: () => void }
   if (!s || !cfg) return <Spinner className="m-4" />
   const { hw, rec, ollama, ffmpeg, whisper } = s.tools
   const pull = s.pull
-  const set = <K extends keyof AiConfig>(k: K, v: AiConfig[K]) => setCfg({ ...cfg, [k]: v })
+  const set = <K extends keyof AiConfig>(k: K, v: AiConfig[K]) =>
+    setCfg({ ...cfg, [k]: v })
 
   async function save() {
     setSaving(true)
     try {
-      setCfg(await saveAiConfig(cfg!))
+      // Tylko ustawienia silnika — instrukcje zapisuje osobno edytor instrukcji.
+      const { ollamaUrl, model, frames, transcribe, useSession, ffmpeg, whisperCmd, whisperModel, maxAudioSeconds, keepFrames } = cfg!
+      setCfg(await saveAiConfig({ ollamaUrl, model, frames, transcribe, useSession, ffmpeg, whisperCmd, whisperModel, maxAudioSeconds, keepFrames }))
       await ai.refresh(true)
       toast.success("Zapisano ustawienia analizy AI")
     } catch (e) {
@@ -152,9 +187,36 @@ export function AiSettings({ ai, onClose }: { ai: AiState; onClose: () => void }
     <section className="flex flex-col gap-4 border bg-card p-4 text-xs">
       <div className="flex items-center gap-2">
         <CpuIcon className="size-4" />
-        <h2 className="text-sm font-semibold">Silnik analizy AI</h2>
-        <span className="text-muted-foreground">— wszystko działa na tym komputerze; z internetu tylko dane i wideo rolki (przez sesję IG)</span>
-        <Button size="icon-xs" variant="ghost" className="ml-auto" onClick={() => void ai.refresh(true)} aria-label="Sprawdź ponownie">
+        <h2 className="text-sm font-semibold">Analiza AI</h2>
+        <span className="flex border">
+          {(["engine", "prompts"] as const).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              className={cn(
+                "px-2.5 py-1",
+                tab === t
+                  ? "bg-primary text-primary-foreground"
+                  : "hover:bg-muted"
+              )}
+            >
+              {t === "engine"
+                ? "Silnik i narzędzia"
+                : "Instrukcje modelu i presety"}
+            </button>
+          ))}
+        </span>
+        <span className="hidden text-muted-foreground xl:inline">
+          wszystko działa na tym komputerze; z internetu tylko dane i wideo
+          rolki (przez sesję IG)
+        </span>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          className="ml-auto"
+          onClick={() => void ai.refresh(true)}
+          aria-label="Sprawdź ponownie"
+        >
           <RefreshCwIcon />
         </Button>
         <Button size="xs" variant="ghost" onClick={onClose}>
@@ -162,121 +224,242 @@ export function AiSettings({ ai, onClose }: { ai: AiState; onClose: () => void }
         </Button>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="flex flex-col gap-1.5">
-          <h3 className="font-semibold">Komputer</h3>
-          <span>
-            {hw.ramGB} GB RAM · {hw.cores} wątków
-          </span>
-          <span className="truncate text-muted-foreground" title={hw.cpu}>
-            {hw.cpu}
-          </span>
-          <span>Karta graficzna: {hw.gpu ? `${hw.gpu.name}${hw.gpu.vramGB ? ` (${hw.gpu.vramGB} GB)` : ""}${hw.gpu.accel ? "" : " — bez przyspieszenia"}` : "nie wykryto — praca na procesorze"}</span>
-          <p className="mt-1 border-l-2 border-primary pl-2">
-            Zalecany model: <b>{rec.model}</b> (~{rec.sizeGB} GB{rec.vision ? ", widzi obraz" : ", tylko tekst"}). {rec.note}
-          </p>
-        </div>
+      {tab === "prompts" ? (
+        <PromptEditor />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <div className="flex flex-col gap-1.5">
+            <h3 className="font-semibold">Komputer</h3>
+            <span>
+              {hw.ramGB} GB RAM · {hw.cores} wątków
+            </span>
+            <span className="truncate text-muted-foreground" title={hw.cpu}>
+              {hw.cpu}
+            </span>
+            <span>
+              Karta graficzna:{" "}
+              {hw.gpu
+                ? `${hw.gpu.name}${hw.gpu.vramGB ? ` (${hw.gpu.vramGB} GB)` : ""}${hw.gpu.accel ? "" : " — bez przyspieszenia"}`
+                : "nie wykryto — praca na procesorze"}
+            </span>
+            <p className="mt-1 border-l-2 border-primary pl-2">
+              Zalecany model: <b>{rec.model}</b> (~{rec.sizeGB} GB
+              {rec.vision ? ", widzi obraz" : ", tylko tekst"}). {rec.note}
+            </p>
+          </div>
 
-        <div className="flex flex-col gap-2">
-          <h3 className="font-semibold">Narzędzia</h3>
-          <Ok ok={ollama.ok && !!ollama.model}>
-            <b>Ollama</b> (model AI): {ollama.ok ? (ollama.model ? `${ollama.model}${ollama.vision ? " · obraz + tekst" : " · tekst"}` : ollama.error) : ollama.error}
-            {!ollama.ok && (
-              <button className="ml-1 inline-flex items-center underline" onClick={() => void openExternal("https://ollama.com/download")}>
-                pobierz Ollamę <ArrowUpRightIcon className="size-3" />
-              </button>
+          <div className="flex flex-col gap-2">
+            <h3 className="font-semibold">Narzędzia</h3>
+            <Ok ok={ollama.ok && !!ollama.model}>
+              <b>Ollama</b> (model AI):{" "}
+              {ollama.ok
+                ? ollama.model
+                  ? `${ollama.model}${ollama.vision ? " · obraz + tekst" : " · tekst"}`
+                  : ollama.error
+                : ollama.error}
+              {!ollama.ok && (
+                <button
+                  className="ml-1 inline-flex items-center underline"
+                  onClick={() =>
+                    void openExternal("https://ollama.com/download")
+                  }
+                >
+                  pobierz Ollamę <ArrowUpRightIcon className="size-3" />
+                </button>
+              )}
+              {ollama.ok &&
+                !ollama.models.some((m) => m.name.startsWith(rec.model)) && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    className="mt-1"
+                    disabled={!!pull?.running}
+                    onClick={() => void doPull("ollama", rec.model)}
+                  >
+                    <DownloadIcon data-icon="inline-start" />
+                    Pobierz {rec.model} (~{rec.sizeGB} GB)
+                  </Button>
+                )}
+            </Ok>
+            <Ok ok={ffmpeg.ok}>
+              <b>ffmpeg</b> (klatki i dźwięk):{" "}
+              {ffmpeg.ok
+                ? ffmpeg.version?.replace(/ Copyright.*/, "")
+                : `${ffmpeg.error} — bez niego tylko miniatura`}
+              {!ffmpeg.ok && (
+                <button
+                  className="ml-1 inline-flex items-center underline"
+                  onClick={() =>
+                    void openExternal("https://ffmpeg.org/download.html")
+                  }
+                >
+                  ffmpeg.org <ArrowUpRightIcon className="size-3" />
+                </button>
+              )}
+            </Ok>
+            <Ok ok={whisper.ok}>
+              <b>Whisper</b> (transkrypcja):{" "}
+              {whisper.ok
+                ? `${whisper.kind}${whisper.model ? ` · ${whisper.model.split(/[\\/]/).pop()}` : ""}`
+                : whisper.error}
+              {!whisper.path && (
+                <button
+                  className="ml-1 inline-flex items-center underline"
+                  onClick={() =>
+                    void openExternal(
+                      "https://github.com/ggml-org/whisper.cpp/releases"
+                    )
+                  }
+                >
+                  whisper.cpp <ArrowUpRightIcon className="size-3" />
+                </button>
+              )}
+              {whisper.path &&
+                whisper.kind === "whisper.cpp" &&
+                !whisper.model && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    className="mt-1"
+                    disabled={!!pull?.running}
+                    onClick={() => void doPull("whisper", rec.whisper)}
+                  >
+                    <DownloadIcon data-icon="inline-start" />
+                    Pobierz model {rec.whisper}
+                  </Button>
+                )}
+            </Ok>
+            {pull && (
+              <div className="flex flex-col gap-1">
+                <span>
+                  {pull.running
+                    ? "Pobieram"
+                    : pull.error
+                      ? "Błąd pobierania"
+                      : "Pobrano"}{" "}
+                  {pull.name}: {pull.error || pull.status}
+                  {pull.total > 0 &&
+                    ` · ${Math.round((pull.completed / pull.total) * 100)}% z ${(pull.total / 1e9).toFixed(1)} GB`}
+                </span>
+                {pull.running && (
+                  <Progress
+                    value={pull.total ? (pull.completed / pull.total) * 100 : 5}
+                  />
+                )}
+              </div>
             )}
-            {ollama.ok && !ollama.models.some((m) => m.name.startsWith(rec.model)) && (
-              <Button size="xs" variant="outline" className="mt-1" disabled={!!pull?.running} onClick={() => void doPull("ollama", rec.model)}>
-                <DownloadIcon data-icon="inline-start" />
-                Pobierz {rec.model} (~{rec.sizeGB} GB)
-              </Button>
-            )}
-          </Ok>
-          <Ok ok={ffmpeg.ok}>
-            <b>ffmpeg</b> (klatki i dźwięk): {ffmpeg.ok ? ffmpeg.version?.replace(/ Copyright.*/, "") : `${ffmpeg.error} — bez niego tylko miniatura`}
-            {!ffmpeg.ok && (
-              <button className="ml-1 inline-flex items-center underline" onClick={() => void openExternal("https://ffmpeg.org/download.html")}>
-                ffmpeg.org <ArrowUpRightIcon className="size-3" />
-              </button>
-            )}
-          </Ok>
-          <Ok ok={whisper.ok}>
-            <b>Whisper</b> (transkrypcja): {whisper.ok ? `${whisper.kind}${whisper.model ? ` · ${whisper.model.split(/[\\/]/).pop()}` : ""}` : whisper.error}
-            {!whisper.path && (
-              <button className="ml-1 inline-flex items-center underline" onClick={() => void openExternal("https://github.com/ggml-org/whisper.cpp/releases")}>
-                whisper.cpp <ArrowUpRightIcon className="size-3" />
-              </button>
-            )}
-            {whisper.path && whisper.kind === "whisper.cpp" && !whisper.model && (
-              <Button size="xs" variant="outline" className="mt-1" disabled={!!pull?.running} onClick={() => void doPull("whisper", rec.whisper)}>
-                <DownloadIcon data-icon="inline-start" />
-                Pobierz model {rec.whisper}
-              </Button>
-            )}
-          </Ok>
-          {pull && (
-            <div className="flex flex-col gap-1">
-              <span>
-                {pull.running ? "Pobieram" : pull.error ? "Błąd pobierania" : "Pobrano"} {pull.name}: {pull.error || pull.status}
-                {pull.total > 0 && ` · ${Math.round((pull.completed / pull.total) * 100)}% z ${(pull.total / 1e9).toFixed(1)} GB`}
-              </span>
-              {pull.running && <Progress value={pull.total ? (pull.completed / pull.total) * 100 : 5} />}
-            </div>
-          )}
-        </div>
+          </div>
 
-        <div className="flex flex-col gap-2">
-          <h3 className="font-semibold">Ustawienia</h3>
-          <label className="flex items-center justify-between gap-2">
-            Model
-            <select value={cfg.model} onChange={(e) => set("model", e.target.value)} className="h-7 max-w-[60%] border bg-background px-1.5">
-              <option value="">automatycznie ({rec.model})</option>
-              {ollama.models.map((m) => (
-                <option key={m.name} value={m.name}>
-                  {m.name} {m.params && `· ${m.params}`}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-center justify-between gap-2">
-            Klatek z wideo na rolkę
-            <Input type="number" min={0} max={8} value={cfg.frames} onChange={(e) => set("frames", Number(e.target.value))} className="h-7 w-16 text-xs" />
-          </label>
-          <label className="flex items-center justify-between gap-2">
-            Transkrypcja mowy
-            <Switch checked={cfg.transcribe} onCheckedChange={(v) => set("transcribe", v)} />
-          </label>
-          <label className="flex items-center justify-between gap-2">
-            Pobieraj wideo i dane rolki przez sesję IG
-            <Switch checked={cfg.useSession} onCheckedChange={(v) => set("useSession", v)} />
-          </label>
-          <label className="flex items-center justify-between gap-2">
-            Zachowaj klatki do podglądu
-            <Switch checked={cfg.keepFrames} onCheckedChange={(v) => set("keepFrames", v)} />
-          </label>
-          <details>
-            <summary className="cursor-pointer text-muted-foreground">Ścieżki (gdy programy nie są w PATH)</summary>
-            <div className="mt-2 flex flex-col gap-1.5">
-              <Input placeholder="Adres Ollamy" value={cfg.ollamaUrl} onChange={(e) => set("ollamaUrl", e.target.value)} className="h-7 text-xs" />
-              <Input placeholder="ffmpeg (np. C:\ffmpeg\bin\ffmpeg.exe)" value={cfg.ffmpeg} onChange={(e) => set("ffmpeg", e.target.value)} className="h-7 text-xs" />
-              <Input placeholder="whisper-cli (z whisper.cpp)" value={cfg.whisperCmd} onChange={(e) => set("whisperCmd", e.target.value)} className="h-7 text-xs" />
-              <Input placeholder="plik modelu ggml-base.bin" value={cfg.whisperModel} onChange={(e) => set("whisperModel", e.target.value)} className="h-7 text-xs" />
-            </div>
-          </details>
-          <Button size="xs" onClick={() => void save()} disabled={saving} className="self-start">
-            {saving ? <Spinner data-icon="inline-start" /> : <SaveIcon data-icon="inline-start" />}
-            Zapisz
-          </Button>
+          <div className="flex flex-col gap-2">
+            <h3 className="font-semibold">Ustawienia</h3>
+            <label className="flex items-center justify-between gap-2">
+              Model
+              <select
+                value={cfg.model}
+                onChange={(e) => set("model", e.target.value)}
+                className="h-7 max-w-[60%] border bg-background px-1.5"
+              >
+                <option value="">automatycznie ({rec.model})</option>
+                {ollama.models.map((m) => (
+                  <option key={m.name} value={m.name}>
+                    {m.name} {m.params && `· ${m.params}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              Klatek z wideo na rolkę
+              <Input
+                type="number"
+                min={0}
+                max={8}
+                value={cfg.frames}
+                onChange={(e) => set("frames", Number(e.target.value))}
+                className="h-7 w-16 text-xs"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              Transkrypcja mowy
+              <Switch
+                checked={cfg.transcribe}
+                onCheckedChange={(v) => set("transcribe", v)}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              Pobieraj wideo i dane rolki przez sesję IG
+              <Switch
+                checked={cfg.useSession}
+                onCheckedChange={(v) => set("useSession", v)}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              Zachowaj klatki do podglądu
+              <Switch
+                checked={cfg.keepFrames}
+                onCheckedChange={(v) => set("keepFrames", v)}
+              />
+            </label>
+            <details>
+              <summary className="cursor-pointer text-muted-foreground">
+                Ścieżki (gdy programy nie są w PATH)
+              </summary>
+              <div className="mt-2 flex flex-col gap-1.5">
+                <Input
+                  placeholder="Adres Ollamy"
+                  value={cfg.ollamaUrl}
+                  onChange={(e) => set("ollamaUrl", e.target.value)}
+                  className="h-7 text-xs"
+                />
+                <Input
+                  placeholder="ffmpeg (np. C:\ffmpeg\bin\ffmpeg.exe)"
+                  value={cfg.ffmpeg}
+                  onChange={(e) => set("ffmpeg", e.target.value)}
+                  className="h-7 text-xs"
+                />
+                <Input
+                  placeholder="whisper-cli (z whisper.cpp)"
+                  value={cfg.whisperCmd}
+                  onChange={(e) => set("whisperCmd", e.target.value)}
+                  className="h-7 text-xs"
+                />
+                <Input
+                  placeholder="plik modelu ggml-base.bin"
+                  value={cfg.whisperModel}
+                  onChange={(e) => set("whisperModel", e.target.value)}
+                  className="h-7 text-xs"
+                />
+              </div>
+            </details>
+            <Button
+              size="xs"
+              onClick={() => void save()}
+              disabled={saving}
+              className="self-start"
+            >
+              {saving ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <SaveIcon data-icon="inline-start" />
+              )}
+              Zapisz
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   )
 }
 
 /* ------------------------------ Sekcja w karcie osoby ------------------------------ */
 
-function EstimateBox({ est, onStart, onCancel, starting, force, setForce }: {
+function EstimateBox({
+  est,
+  onStart,
+  onCancel,
+  starting,
+  force,
+  setForce,
+}: {
   est: AiEstimate
   onStart: () => void
   onCancel: () => void
@@ -287,9 +470,18 @@ function EstimateBox({ est, onStart, onCancel, starting, force, setForce }: {
   return (
     <div className="flex flex-col gap-2 border border-primary/40 bg-primary/5 p-3 text-xs">
       <p className="text-sm">
-        Do analizy: <b>{est.todo}</b> z {est.total} rolek{est.cached > 0 && <> ({est.cached} już przeanalizowane — z pamięci)</>}. Szacowany czas:{" "}
-        <b className="text-base">{est.todo ? fmtDuration(est.seconds) : "0 s"}</b>
-        {est.todo > 0 && <span className="text-muted-foreground"> (ok. {fmtDuration(est.perReel).slice(1)} na rolkę)</span>}
+        Do analizy: <b>{est.todo}</b> z {est.total} rolek
+        {est.cached > 0 && <> ({est.cached} już przeanalizowane — z pamięci)</>}
+        . Szacowany czas:{" "}
+        <b className="text-base">
+          {est.todo ? fmtDuration(est.seconds) : "0 s"}
+        </b>
+        {est.todo > 0 && (
+          <span className="text-muted-foreground">
+            {" "}
+            (ok. {fmtDuration(est.perReel).slice(1)} na rolkę)
+          </span>
+        )}
       </p>
       <ul className="grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
         <li>Silnik: {est.engine}</li>
@@ -302,17 +494,32 @@ function EstimateBox({ est, onStart, onCancel, starting, force, setForce }: {
           {w}
         </p>
       ))}
-      <p className="text-muted-foreground">Czas jest przybliżony i uczy się z każdej analizy na tym komputerze. Można przerwać w dowolnej chwili — gotowe rolki zostają.</p>
+      <p className="text-muted-foreground">
+        Czas jest przybliżony i uczy się z każdej analizy na tym komputerze.
+        Można przerwać w dowolnej chwili — gotowe rolki zostają.
+      </p>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="xs" onClick={onStart} disabled={starting || (!est.todo && !force)}>
-          {starting ? <Spinner data-icon="inline-start" /> : <SparklesIcon data-icon="inline-start" />}
+        <Button
+          size="xs"
+          onClick={onStart}
+          disabled={starting || (!est.todo && !force)}
+        >
+          {starting ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <SparklesIcon data-icon="inline-start" />
+          )}
           Start
         </Button>
         <Button size="xs" variant="ghost" onClick={onCancel}>
           Anuluj
         </Button>
         <label className="ml-auto flex items-center gap-1.5">
-          <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={force}
+            onChange={(e) => setForce(e.target.checked)}
+          />
           przeanalizuj wszystkie od nowa
         </label>
       </div>
@@ -322,7 +529,12 @@ function EstimateBox({ est, onStart, onCancel, starting, force, setForce }: {
 
 let handledAuto = 0
 
-export function AiPersonSection({ p, ai, autoEstimate, onOpenSettings }: {
+export function AiPersonSection({
+  p,
+  ai,
+  autoEstimate,
+  onOpenSettings,
+}: {
   p: PersonSummary
   ai: AiState
   autoEstimate: { key: string; n: number }
@@ -337,9 +549,14 @@ export function AiPersonSection({ p, ai, autoEstimate, onOpenSettings }: {
   const job = ai.status?.job
   const mine = job && job.person === p.key
   const profile = ai.results.profiles[p.key]
-  const interests = React.useMemo(() => interestProfile(p.rows, ai.results), [p.rows, ai.results])
+  const interests = React.useMemo(
+    () => interestProfile(p.rows, ai.results),
+    [p.rows, ai.results]
+  )
   const reelKeys = [...new Set(p.rows.map((r) => r.reelKey))]
-  const analyzed = reelKeys.map((k) => ai.results.analyses[k]).filter(Boolean) as ReelAnalysis[]
+  const analyzed = reelKeys
+    .map((k) => ai.results.analyses[k])
+    .filter(Boolean) as ReelAnalysis[]
   const missing = reelKeys.length - analyzed.length
 
   const estimate = React.useCallback(
@@ -366,7 +583,11 @@ export function AiPersonSection({ p, ai, autoEstimate, onOpenSettings }: {
   async function start() {
     setBusy(true)
     try {
-      await startAi(p.key, p.username ? `@${p.username}` : (p.names[0] ?? p.key), force)
+      await startAi(
+        p.key,
+        p.username ? `@${p.username}` : (p.names[0] ?? p.key),
+        force
+      )
       setEst(null)
       await ai.refresh()
     } catch (e) {
@@ -383,26 +604,54 @@ export function AiPersonSection({ p, ai, autoEstimate, onOpenSettings }: {
     <section className="flex min-w-0 flex-col gap-3 border bg-card p-4">
       <div className="flex flex-wrap items-center gap-2">
         <SparklesIcon className="size-4 text-primary" />
-        <h3 className="text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">Analiza AI — czym się interesuje</h3>
+        <h3 className="text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">
+          Analiza AI — czym się interesuje
+        </h3>
         <span className="text-xs text-muted-foreground">
           {analyzed.length}/{reelKeys.length} rolek przeanalizowanych
         </span>
         <div className="ml-auto flex gap-2">
           {!mine && !est && (
-            <Button size="xs" onClick={() => void estimate()} disabled={busy || !!job?.running}>
-              {busy ? <Spinner data-icon="inline-start" /> : <SparklesIcon data-icon="inline-start" />}
-              {analyzed.length ? (missing ? `Dokończ (${missing} nowych)` : "Analizuj ponownie") : "Analizuj zebrany ślad"}
+            <Button
+              size="xs"
+              onClick={() => void estimate()}
+              disabled={busy || !!job?.running}
+            >
+              {busy ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <SparklesIcon data-icon="inline-start" />
+              )}
+              {analyzed.length
+                ? missing
+                  ? `Dokończ (${missing} nowych)`
+                  : "Analizuj ponownie"
+                : "Analizuj zebrany ślad"}
             </Button>
           )}
-          <Button size="icon-xs" variant="ghost" onClick={onOpenSettings} aria-label="Ustawienia silnika AI" title="Ustawienia silnika AI">
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            onClick={onOpenSettings}
+            aria-label="Ustawienia silnika AI"
+            title="Ustawienia silnika AI"
+          >
             <CpuIcon />
           </Button>
         </div>
       </div>
 
-      {job?.running && !mine && <p className="text-xs text-muted-foreground">Trwa analiza {job.label} — ta osoba poczeka w kolejce, aż tamta się skończy.</p>}
+      {job?.running && !mine && (
+        <p className="text-xs text-muted-foreground">
+          Trwa analiza {job.label} — ta osoba poczeka w kolejce, aż tamta się
+          skończy.
+        </p>
+      )}
       {!hasSession && !analyzed.length && (
-        <p className="text-xs text-status-warn">Bez połączonej sesji IG analiza użyje tylko opisów i zrzutów ekranu — połącz sesję, żeby pobrać wideo, klatki i mowę.</p>
+        <p className="text-xs text-status-warn">
+          Bez połączonej sesji IG analiza użyje tylko opisów i zrzutów ekranu —
+          połącz sesję, żeby pobrać wideo, klatki i mowę.
+        </p>
       )}
 
       {est && !mine && (
@@ -422,8 +671,12 @@ export function AiPersonSection({ p, ai, autoEstimate, onOpenSettings }: {
       {mine && job && (
         <div className="flex flex-col gap-2 border p-3 text-xs">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {job.running ? <Spinner /> : <CheckCircle2Icon className="size-4 text-status-good" />}
-            <b className="tnum text-sm">
+            {job.running ? (
+              <Spinner />
+            ) : (
+              <CheckCircle2Icon className="size-4 text-status-good" />
+            )}
+            <b className="text-sm tnum">
               {job.done}/{job.total} rolek
             </b>
             {job.running ? (
@@ -432,26 +685,46 @@ export function AiPersonSection({ p, ai, autoEstimate, onOpenSettings }: {
                 <span className="text-primary">{job.step}</span>
               </span>
             ) : (
-              <span>{job.error ? `błąd: ${job.error}` : `zakończono${job.failed ? `, ${job.failed} błędów` : ""}`}</span>
+              <span>
+                {job.error
+                  ? `błąd: ${job.error}`
+                  : `zakończono${job.failed ? `, ${job.failed} błędów` : ""}`}
+              </span>
             )}
-            <span className="tnum ml-auto text-muted-foreground">
+            <span className="ml-auto text-muted-foreground tnum">
               minęło {fmtDuration(job.elapsed).slice(1)}
               {job.running && <> · zostało {fmtDuration(job.eta)}</>}
             </span>
             {job.running && (
-              <Button size="xs" variant="outline" onClick={() => void stopAi().then(() => ai.refresh())} disabled={job.stopRequested}>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => void stopAi().then(() => ai.refresh())}
+                disabled={job.stopRequested}
+              >
                 <SquareIcon data-icon="inline-start" />
                 {job.stopRequested ? "Kończę rolkę…" : "Stop"}
               </Button>
             )}
           </div>
-          <Progress value={job.total ? (job.done / job.total) * 100 : 100} className="h-1" />
+          <Progress
+            value={job.total ? (job.done / job.total) * 100 : 100}
+            className="h-1"
+          />
           <ul className="flex max-h-28 flex-col gap-0.5 overflow-y-auto text-[11px]">
             {job.log
               .slice(-8)
               .reverse()
               .map((l, i) => (
-                <li key={i} className={cn(l.level === "error" && "text-status-bad", l.level === "warn" && "text-status-warn", l.level === "ok" && "text-foreground", l.level === "info" && "text-muted-foreground")}>
+                <li
+                  key={i}
+                  className={cn(
+                    l.level === "error" && "text-status-bad",
+                    l.level === "warn" && "text-status-warn",
+                    l.level === "ok" && "text-foreground",
+                    l.level === "info" && "text-muted-foreground"
+                  )}
+                >
                   {new Date(l.at).toLocaleTimeString("pl-PL")} {l.msg}
                 </li>
               ))}
@@ -467,44 +740,77 @@ export function AiPersonSection({ p, ai, autoEstimate, onOpenSettings }: {
               {profile.interests.length > 0 && (
                 <ul className="flex flex-wrap gap-1.5">
                   {profile.interests.map((x) => (
-                    <li key={x.label} className="border bg-muted/50 px-2 py-0.5 text-xs" title={x.evidence}>
+                    <li
+                      key={x.label}
+                      className="border bg-muted/50 px-2 py-0.5 text-xs"
+                      title={x.evidence}
+                    >
                       {x.label}
                     </li>
                   ))}
                 </ul>
               )}
               <span className="text-[10px] text-muted-foreground">
-                podsumowanie modelu {profile.model} z {profile.reels} rolek · {new Date(profile.at).toLocaleString("pl-PL")}
-                {profile.formats.length > 0 && <> · lubi formy: {profile.formats.join(", ")}</>} · to próbka z karty Znajomi, nie pełny obraz
+                podsumowanie modelu {profile.model} z {profile.reels} rolek ·{" "}
+                {new Date(profile.at).toLocaleString("pl-PL")}
+                {profile.formats.length > 0 && (
+                  <> · lubi formy: {profile.formats.join(", ")}</>
+                )}{" "}
+                · to próbka z karty Znajomi, nie pełny obraz
               </span>
             </div>
           )}
 
           <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             <div className="flex flex-col gap-1.5">
-              <h4 className="text-xs font-semibold">Tematy (ważone: komentarz 2×, polubienie 1×)</h4>
+              <h4 className="text-xs font-semibold">
+                Tematy (ważone: komentarz 2×, polubienie 1×)
+              </h4>
               <ul className="flex flex-col gap-1">
                 {interests.topics.slice(0, 10).map((t) => (
-                  <li key={t.id} className="grid grid-cols-[10rem_1fr_6.5rem] items-center gap-2 text-xs">
+                  <li
+                    key={t.id}
+                    className="grid grid-cols-[10rem_1fr_6.5rem] items-center gap-2 text-xs"
+                  >
                     <span className="truncate">{t.label}</span>
-                    <span className="h-2 bg-primary/70" style={{ width: `${(t.share / maxShare) * 100}%` }} />
-                    <span className="tnum text-right text-muted-foreground" title={`${t.reels} rolek; ${t.lift.toFixed(1)}× częściej niż średnio w bazie`}>
+                    <span
+                      className="h-2 bg-primary/70"
+                      style={{ width: `${(t.share / maxShare) * 100}%` }}
+                    />
+                    <span
+                      className="text-right text-muted-foreground tnum"
+                      title={`${t.reels} rolek; ${t.lift.toFixed(1)}× częściej niż średnio w bazie`}
+                    >
                       {Math.round(t.share * 100)}%
-                      {t.lift >= 1.5 && analyzed.length >= 3 && <b className="ml-1 text-status-good">{t.lift.toFixed(1)}×</b>}
+                      {t.lift >= 1.5 && analyzed.length >= 3 && (
+                        <b className="ml-1 text-status-good">
+                          {t.lift.toFixed(1)}×
+                        </b>
+                      )}
                     </span>
                   </li>
                 ))}
               </ul>
-              <span className="text-[10px] text-muted-foreground">„2.1×” = ten temat pojawia się u tej osoby ponad 2 razy częściej niż średnio we wszystkich przeanalizowanych rolkach — to ją wyróżnia.</span>
+              <span className="text-[10px] text-muted-foreground">
+                „2.1×” = ten temat pojawia się u tej osoby ponad 2 razy częściej
+                niż średnio we wszystkich przeanalizowanych rolkach — to ją
+                wyróżnia.
+              </span>
             </div>
             {interests.tags.length > 0 && (
               <div className="flex flex-col gap-1.5">
                 <h4 className="text-xs font-semibold">Najczęstsze tagi</h4>
                 <div className="flex flex-wrap gap-1">
                   {interests.tags.map((t) => (
-                    <span key={t.tag} className="border px-1.5 py-0.5" style={{ fontSize: `${Math.min(14, 10 + t.n * 1.5)}px` }}>
+                    <span
+                      key={t.tag}
+                      className="border px-1.5 py-0.5"
+                      style={{ fontSize: `${Math.min(14, 10 + t.n * 1.5)}px` }}
+                    >
                       {t.tag}
-                      {t.n > 1 && <span className="text-muted-foreground"> ×{t.n}</span>}
+                      {t.n > 1 && (
+                        <span className="text-muted-foreground"> ×{t.n}</span>
+                      )}
                     </span>
                   ))}
                 </div>
@@ -519,29 +825,57 @@ export function AiPersonSection({ p, ai, autoEstimate, onOpenSettings }: {
                 <li key={a.reelKey} className="flex gap-3 py-2 text-xs">
                   <div className="flex shrink-0 gap-0.5">
                     {base !== null &&
-                      a.frames.slice(0, 3).map((f) => (
-                        <img key={f} src={frameUrl(base, a.reelKey, f)} alt="Klatka z rolki" loading="lazy" className="h-20 w-11 border object-cover" />
-                      ))}
+                      a.frames
+                        .slice(0, 3)
+                        .map((f) => (
+                          <img
+                            key={f}
+                            src={frameUrl(base, a.reelKey, f)}
+                            alt="Klatka z rolki"
+                            loading="lazy"
+                            className="h-20 w-11 border object-cover"
+                          />
+                        ))}
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="flex flex-wrap items-center gap-x-2">
                       <b>@{a.owner || "?"}</b>
                       <TopicChips a={a} labels={ai.results.topics} />
                       {a.link && (
-                        <button className="inline-flex items-center gap-0.5 text-muted-foreground hover:underline" onClick={() => void openExternal(a.link)}>
+                        <button
+                          className="inline-flex items-center gap-0.5 text-muted-foreground hover:underline"
+                          onClick={() => void openExternal(a.link)}
+                        >
                           rolka <ArrowUpRightIcon className="size-3" />
                         </button>
                       )}
                     </span>
                     {a.summary && <span>{a.summary}</span>}
-                    {a.tags.length > 0 && <span className="text-muted-foreground">{a.tags.map((t) => `#${t.replace(/\s+/g, "")}`).join(" ")}</span>}
+                    {a.tags.length > 0 && (
+                      <span className="text-muted-foreground">
+                        {a.tags
+                          .map((t) => `#${t.replace(/\s+/g, "")}`)
+                          .join(" ")}
+                      </span>
+                    )}
                     <span className="text-[10px] text-muted-foreground">
-                      {[a.music && `♪ ${a.music}`, a.location && `📍 ${a.location}`, a.takenAt && `opublikowana ${new Date(a.takenAt).toLocaleDateString("pl-PL")}`]
+                      {[
+                        a.music && `♪ ${a.music}`,
+                        a.location && `📍 ${a.location}`,
+                        a.takenAt &&
+                          `opublikowana ${new Date(a.takenAt).toLocaleDateString("pl-PL")}`,
+                      ]
                         .filter(Boolean)
                         .join(" · ")}
                       {" · "}
                       {a.engine}
-                      {a.sources.frames > 0 ? ` · ${a.sources.frames} klatek` : a.sources.screenshot ? " · zrzut ekranu" : a.sources.thumb ? " · miniatura" : ""}
+                      {a.sources.frames > 0
+                        ? ` · ${a.sources.frames} klatek`
+                        : a.sources.screenshot
+                          ? " · zrzut ekranu"
+                          : a.sources.thumb
+                            ? " · miniatura"
+                            : ""}
                       {` · pewność ${Math.round(a.confidence * 100)}%`}
                     </span>
                     {a.transcript && (
@@ -550,7 +884,9 @@ export function AiPersonSection({ p, ai, autoEstimate, onOpenSettings }: {
                           <FileAudioIcon className="mr-1 inline size-3 align-[-2px]" />
                           transkrypcja ({a.transcript.split(/\s+/).length} słów)
                         </summary>
-                        <p className="mt-1 border-l pl-2 italic">{a.transcript}</p>
+                        <p className="mt-1 border-l pl-2 italic">
+                          {a.transcript}
+                        </p>
                       </details>
                     )}
                   </div>
@@ -558,8 +894,15 @@ export function AiPersonSection({ p, ai, autoEstimate, onOpenSettings }: {
               ))}
             </ul>
             {analyzed.length > 6 && (
-              <Button size="xs" variant="ghost" className="self-start" onClick={() => setShowAll((v) => !v)}>
-                {showAll ? "Pokaż mniej" : `Pokaż wszystkie (${analyzed.length})`}
+              <Button
+                size="xs"
+                variant="ghost"
+                className="self-start"
+                onClick={() => setShowAll((v) => !v)}
+              >
+                {showAll
+                  ? "Pokaż mniej"
+                  : `Pokaż wszystkie (${analyzed.length})`}
               </Button>
             )}
           </div>

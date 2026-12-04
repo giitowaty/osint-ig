@@ -19,7 +19,13 @@ import {
 
 import { IgImage } from "@/components/ig-image"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { useNow } from "@/hooks/use-now"
@@ -40,7 +46,14 @@ import { downloadText } from "@/lib/exporters"
 import { openExternal } from "@/lib/runtime"
 import { navigate, useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
-import { AiPersonSection, AiSettings, TopicChips, useAi, type AiState } from "@/views/ai-panel"
+import {
+  AiPersonSection,
+  AiSettings,
+  TopicChips,
+  useAi,
+  type AiState,
+} from "@/views/ai-panel"
+import { CommentSearch } from "@/views/comment-search"
 import { ActivityLine, Heatmap } from "@/views/emulator-extras"
 
 /* --------------------------------- Pomocnicze --------------------------------- */
@@ -56,25 +69,53 @@ function ago(iso: string, now: number) {
   return d < 30 ? `${d} dni temu` : new Date(iso).toLocaleDateString("pl-PL")
 }
 
-const fmtDT = (s: string) => (s ? new Date(s).toLocaleString("pl-PL", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—")
+const fmtDT = (s: string) =>
+  s
+    ? new Date(s).toLocaleString("pl-PL", {
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "—"
 
 function Avatar({ p, size = "size-9" }: { p: PersonSummary; size?: string }) {
-  const profile = useStore((s) => (p.username ? s.profiles[p.username]?.data?.profile : undefined))
-  const letter = (p.fullName || p.username || p.names[0] || "?").replace(/^@/, "")[0]?.toUpperCase()
+  const profile = useStore((s) =>
+    p.username ? s.profiles[p.username]?.data?.profile : undefined
+  )
+  const letter = (p.fullName || p.username || p.names[0] || "?")
+    .replace(/^@/, "")[0]
+    ?.toUpperCase()
   return profile?.avatar ? (
-    <IgImage src={profile.avatar} className={cn(size, "shrink-0 rounded-full object-cover")} fallback={<span>{letter}</span>} />
+    <IgImage
+      src={profile.avatar}
+      className={cn(size, "shrink-0 rounded-full object-cover")}
+      fallback={<span>{letter}</span>}
+    />
   ) : (
-    <span className={cn(size, "flex shrink-0 items-center justify-center rounded-full bg-muted font-heading font-semibold", !p.username && "text-status-warn")}>
+    <span
+      className={cn(
+        size,
+        "flex shrink-0 items-center justify-center rounded-full bg-muted font-heading font-semibold",
+        !p.username && "text-status-warn"
+      )}
+    >
       {letter}
     </span>
   )
 }
 
-const title = (p: PersonSummary) => (p.username ? `@${p.username}` : p.names[0] ?? p.key)
+const title = (p: PersonSummary) =>
+  p.username ? `@${p.username}` : (p.names[0] ?? p.key)
 
 function Counts({ p, className }: { p: PersonSummary; className?: string }) {
   return (
-    <span className={cn("tnum inline-flex items-center gap-2 text-[11px] text-muted-foreground", className)}>
+    <span
+      className={cn(
+        "inline-flex items-center gap-2 text-[11px] text-muted-foreground tnum",
+        className
+      )}
+    >
       <span className="inline-flex items-center gap-0.5" title="polubienia">
         <HeartIcon className="size-3 text-status-bad" />
         {p.likes}
@@ -95,7 +136,13 @@ function Counts({ p, className }: { p: PersonSummary; className?: string }) {
 
 type Sort = "last" | "most" | "name"
 
-function PeopleList({ people, selected, onSelect, onAnalyze, aiDone }: {
+function PeopleList({
+  people,
+  selected,
+  onSelect,
+  onAnalyze,
+  aiDone,
+}: {
   people: PersonSummary[]
   selected: string | null
   onSelect: (k: string) => void
@@ -105,13 +152,31 @@ function PeopleList({ people, selected, onSelect, onAnalyze, aiDone }: {
   const now = useNow(true, 60000)
   const [q, setQ] = React.useState("")
   const [sort, setSort] = React.useState<Sort>("last")
-  const [only, setOnly] = React.useState<"all" | "comments" | "unresolved">("all")
+  const [only, setOnly] = React.useState<"all" | "comments" | "unresolved">(
+    "all"
+  )
   const needle = q.trim().toLowerCase().replace(/^@/, "")
   const list = people
-    .filter((p) => !needle || p.username.includes(needle) || p.fullName.toLowerCase().includes(needle) || p.names.some((n) => n.toLowerCase().includes(needle)))
-    .filter((p) => (only === "comments" ? p.comments > 0 : only === "unresolved" ? !p.username : true))
+    .filter(
+      (p) =>
+        !needle ||
+        p.username.includes(needle) ||
+        p.fullName.toLowerCase().includes(needle) ||
+        p.names.some((n) => n.toLowerCase().includes(needle))
+    )
+    .filter((p) =>
+      only === "comments"
+        ? p.comments > 0
+        : only === "unresolved"
+          ? !p.username
+          : true
+    )
     .sort((a, b) =>
-      sort === "name" ? title(a).localeCompare(title(b)) : sort === "most" ? b.rows.length - a.rows.length || b.last.localeCompare(a.last) : b.last.localeCompare(a.last)
+      sort === "name"
+        ? title(a).localeCompare(title(b))
+        : sort === "most"
+          ? b.rows.length - a.rows.length || b.last.localeCompare(a.last)
+          : b.last.localeCompare(a.last)
     )
 
   return (
@@ -119,15 +184,30 @@ function PeopleList({ people, selected, onSelect, onAnalyze, aiDone }: {
       <div className="flex flex-col gap-2 border-b p-3">
         <div className="relative">
           <SearchIcon className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Szukaj: nick, imię…" className="h-8 pl-7 text-xs" />
+          <Input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Szukaj: nick, imię…"
+            className="h-8 pl-7 text-xs"
+          />
         </div>
         <div className="flex gap-2 text-xs">
-          <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="h-7 flex-1 border bg-background px-1.5" aria-label="Sortowanie">
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as Sort)}
+            className="h-7 flex-1 border bg-background px-1.5"
+            aria-label="Sortowanie"
+          >
             <option value="last">Ostatnio aktywni</option>
             <option value="most">Najwięcej interakcji</option>
             <option value="name">Alfabetycznie</option>
           </select>
-          <select value={only} onChange={(e) => setOnly(e.target.value as typeof only)} className="h-7 flex-1 border bg-background px-1.5" aria-label="Filtr">
+          <select
+            value={only}
+            onChange={(e) => setOnly(e.target.value as typeof only)}
+            className="h-7 flex-1 border bg-background px-1.5"
+            aria-label="Filtr"
+          >
             <option value="all">Wszyscy</option>
             <option value="comments">Z komentarzami</option>
             <option value="unresolved">Bez nicku</option>
@@ -151,16 +231,40 @@ function PeopleList({ people, selected, onSelect, onAnalyze, aiDone }: {
               <Avatar p={p} />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="flex items-baseline gap-1.5">
-                  <span className="truncate text-sm font-semibold">{title(p)}</span>
-                  {!p.username && <span className="text-xs text-status-warn" title="Nick nierozpoznany">?</span>}
+                  <span className="truncate text-sm font-semibold">
+                    {title(p)}
+                  </span>
+                  {!p.username && (
+                    <span
+                      className="text-xs text-status-warn"
+                      title="Nick nierozpoznany"
+                    >
+                      ?
+                    </span>
+                  )}
                 </span>
-                <span className="truncate text-[11px] text-muted-foreground">{p.fullName || p.names.filter((n) => n !== p.username).join(", ") || " "}</span>
+                <span className="truncate text-[11px] text-muted-foreground">
+                  {p.fullName ||
+                    p.names.filter((n) => n !== p.username).join(", ") ||
+                    " "}
+                </span>
               </span>
               <span className="flex shrink-0 flex-col items-end gap-0.5">
-                {p.empty ? <span className="text-[11px] text-muted-foreground">brak aktywności</span> : <Counts p={p} />}
+                {p.empty ? (
+                  <span className="text-[11px] text-muted-foreground">
+                    brak aktywności
+                  </span>
+                ) : (
+                  <Counts p={p} />
+                )}
                 {!p.empty && (
                   <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                    {aiDone[p.key] ? <SparklesIcon className="size-3 text-primary" aria-label="przeanalizowana" /> : null}
+                    {aiDone[p.key] ? (
+                      <SparklesIcon
+                        className="size-3 text-primary"
+                        aria-label="przeanalizowana"
+                      />
+                    ) : null}
                     {ago(p.last, now)}
                   </span>
                 )}
@@ -179,7 +283,11 @@ function PeopleList({ people, selected, onSelect, onAnalyze, aiDone }: {
             )}
           </li>
         ))}
-        {!list.length && <li className="p-4 text-center text-xs text-muted-foreground">Brak pasujących kont.</li>}
+        {!list.length && (
+          <li className="p-4 text-center text-xs text-muted-foreground">
+            Brak pasujących kont.
+          </li>
+        )}
       </ul>
     </aside>
   )
@@ -187,26 +295,67 @@ function PeopleList({ people, selected, onSelect, onAnalyze, aiDone }: {
 
 /* ------------------------------------ Karta osoby ------------------------------------ */
 
-function Tile({ label, value, sub, className }: { label: string; value: React.ReactNode; sub?: React.ReactNode; className?: string }) {
+function Tile({
+  label,
+  value,
+  sub,
+  className,
+}: {
+  label: string
+  value: React.ReactNode
+  sub?: React.ReactNode
+  className?: string
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5 border bg-card p-3">
-      <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">{label}</span>
-      <span className={cn("tnum font-heading text-2xl font-semibold", className)}>{value}</span>
-      {sub && <span className="truncate text-[11px] text-muted-foreground">{sub}</span>}
+      <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+        {label}
+      </span>
+      <span
+        className={cn("font-heading text-2xl font-semibold tnum", className)}
+      >
+        {value}
+      </span>
+      {sub && (
+        <span className="truncate text-[11px] text-muted-foreground">
+          {sub}
+        </span>
+      )}
     </div>
   )
 }
 
-function Section({ title, children, className }: { title: string; children: React.ReactNode; className?: string }) {
+function Section({
+  title,
+  children,
+  className,
+}: {
+  title: string
+  children: React.ReactNode
+  className?: string
+}) {
   return (
-    <section className={cn("flex min-w-0 flex-col gap-2 border bg-card p-4", className)}>
-      <h3 className="text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">{title}</h3>
+    <section
+      className={cn(
+        "flex min-w-0 flex-col gap-2 border bg-card p-4",
+        className
+      )}
+    >
+      <h3 className="text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">
+        {title}
+      </h3>
       {children}
     </section>
   )
 }
 
-function PersonCard({ p, reload, ai, auto, onOpenSettings }: {
+function PersonCard({
+  p,
+  reload,
+  ai,
+  auto,
+  onOpenSettings,
+}: {
   p: PersonSummary
   reload: () => void
   ai: AiState
@@ -214,14 +363,22 @@ function PersonCard({ p, reload, ai, auto, onOpenSettings }: {
   onOpenSettings: () => void
 }) {
   const now = useNow(true, 60000)
-  const entry = useStore((s) => (p.username ? s.profiles[p.username] : undefined))
+  const entry = useStore((s) =>
+    p.username ? s.profiles[p.username] : undefined
+  )
   const profile = entry?.data?.profile
   const maxAuthor = Math.max(1, ...p.authors.map((a) => a.n))
-  const comments = p.rows.flatMap((r) => r.comments.map((c) => ({ c, r }))).sort((a, b) => (b.c.at ?? "").localeCompare(a.c.at ?? ""))
+  const comments = p.rows
+    .flatMap((r) => r.comments.map((c) => ({ c, r })))
+    .sort((a, b) => (b.c.at ?? "").localeCompare(a.c.at ?? ""))
   const days = React.useMemo(() => {
     const m = new Map<string, typeof p.rows>()
     for (const r of p.rows) {
-      const d = new Date(r.time).toLocaleDateString("pl-PL", { weekday: "long", day: "numeric", month: "long" })
+      const d = new Date(r.time).toLocaleDateString("pl-PL", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+      })
       m.set(d, [...(m.get(d) ?? []), r])
     }
     return [...m.entries()]
@@ -235,22 +392,40 @@ function PersonCard({ p, reload, ai, auto, onOpenSettings }: {
         <div className="min-w-0 flex-1">
           <h2 className="font-heading text-3xl font-semibold">
             {title(p)}
-            {!p.username && <span className="ml-2 text-base text-status-warn">nick nierozpoznany</span>}
+            {!p.username && (
+              <span className="ml-2 text-base text-status-warn">
+                nick nierozpoznany
+              </span>
+            )}
           </h2>
           <p className="text-sm text-muted-foreground">
             {profile?.fullName || p.fullName || "—"}
-            {p.names.filter((n) => n !== p.username).length > 0 && <> · na ekranie IG: {p.names.filter((n) => n !== p.username).join(", ")}</>}
+            {p.names.filter((n) => n !== p.username).length > 0 && (
+              <>
+                {" "}
+                · na ekranie IG:{" "}
+                {p.names.filter((n) => n !== p.username).join(", ")}
+              </>
+            )}
           </p>
           {profile && (
-            <p className="tnum mt-0.5 text-xs text-muted-foreground">
-              {profile.followers?.toLocaleString("pl-PL") ?? "?"} obserwujących · {profile.following?.toLocaleString("pl-PL") ?? "?"} obserwuje ·{" "}
-              {profile.posts?.toLocaleString("pl-PL") ?? "?"} postów{profile.private ? " · prywatne" : ""}
+            <p className="mt-0.5 text-xs text-muted-foreground tnum">
+              {profile.followers?.toLocaleString("pl-PL") ?? "?"} obserwujących
+              · {profile.following?.toLocaleString("pl-PL") ?? "?"} obserwuje ·{" "}
+              {profile.posts?.toLocaleString("pl-PL") ?? "?"} postów
+              {profile.private ? " · prywatne" : ""}
             </p>
           )}
         </div>
         <div className="flex flex-wrap gap-2">
           {p.username && (
-            <Button size="xs" variant="outline" onClick={() => void openExternal(`https://www.instagram.com/${p.username}/`)}>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                void openExternal(`https://www.instagram.com/${p.username}/`)
+              }
+            >
               <ExternalLinkIcon data-icon="inline-start" />
               Profil IG
             </Button>
@@ -260,9 +435,17 @@ function PersonCard({ p, reload, ai, auto, onOpenSettings }: {
               size="xs"
               variant="outline"
               disabled={entry?.status === "loading"}
-              onClick={() => (entry?.data ? navigate("overview", p.username) : void analyze(p.username, { focus: false }))}
+              onClick={() =>
+                entry?.data
+                  ? navigate("overview", p.username)
+                  : void analyze(p.username, { focus: false })
+              }
             >
-              {entry?.status === "loading" ? <Spinner data-icon="inline-start" /> : <ScanSearchIcon data-icon="inline-start" />}
+              {entry?.status === "loading" ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <ScanSearchIcon data-icon="inline-start" />
+              )}
               {entry?.data ? "Otwórz analizę" : "Analizuj profil"}
             </Button>
           )}
@@ -270,7 +453,13 @@ function PersonCard({ p, reload, ai, auto, onOpenSettings }: {
             <Button
               size="xs"
               variant="outline"
-              onClick={() => downloadText(`znajomy-${p.username || "nieznany"}-${new Date().toISOString().slice(0, 10)}.csv`, activityCsv(p.rows), "text/csv")}
+              onClick={() =>
+                downloadText(
+                  `znajomy-${p.username || "nieznany"}-${new Date().toISOString().slice(0, 10)}.csv`,
+                  activityCsv(p.rows),
+                  "text/csv"
+                )
+              }
             >
               <DownloadIcon data-icon="inline-start" />
               CSV
@@ -282,33 +471,79 @@ function PersonCard({ p, reload, ai, auto, onOpenSettings }: {
       {p.empty ? (
         <Section title="Aktywność">
           <p className="text-sm text-muted-foreground">
-            Ta osoba jest na liście obserwowanych, ale program nie zauważył jeszcze jej polubień ani komentarzy w karcie Znajomi.
+            Ta osoba jest na liście obserwowanych, ale program nie zauważył
+            jeszcze jej polubień ani komentarzy w karcie Znajomi.
           </p>
         </Section>
       ) : (
         <>
           {/* Liczby */}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-            <Tile label="Polubienia" value={p.likes} className="text-status-bad" />
-            <Tile label="Komentarze" value={p.comments} className="text-status-warn" />
-            <Tile label="Udostępnienia" value={p.shares} className="text-status-good" />
-            <Tile label="Rolek" value={p.reels} sub={`${p.authors.length} różnych autorów`} />
-            <Tile label="Ostatnio" value={<span className="text-base">{ago(p.last, now)}</span>} sub={fmtDT(p.last)} />
-            <Tile label="Pierwszy raz" value={<span className="text-base">{ago(p.first, now)}</span>} sub={fmtDT(p.first)} />
+            <Tile
+              label="Polubienia"
+              value={p.likes}
+              className="text-status-bad"
+            />
+            <Tile
+              label="Komentarze"
+              value={p.comments}
+              className="text-status-warn"
+            />
+            <Tile
+              label="Udostępnienia"
+              value={p.shares}
+              className="text-status-good"
+            />
+            <Tile
+              label="Rolek"
+              value={p.reels}
+              sub={`${p.authors.length} różnych autorów`}
+            />
+            <Tile
+              label="Ostatnio"
+              value={<span className="text-base">{ago(p.last, now)}</span>}
+              sub={fmtDT(p.last)}
+            />
+            <Tile
+              label="Pierwszy raz"
+              value={<span className="text-base">{ago(p.first, now)}</span>}
+              sub={fmtDT(p.first)}
+            />
           </div>
 
-          <AiPersonSection key={p.key} p={p} ai={ai} autoEstimate={auto} onOpenSettings={onOpenSettings} />
+          <AiPersonSection
+            key={p.key}
+            p={p}
+            ai={ai}
+            autoEstimate={auto}
+            onOpenSettings={onOpenSettings}
+          />
 
           <div className="grid gap-4 xl:grid-cols-2">
             <Section title="Czyje rolki lubi najczęściej">
               <ul className="flex flex-col gap-1.5">
                 {p.authors.slice(0, 10).map((a) => (
-                  <li key={a.owner} className="grid grid-cols-[9rem_1fr_2rem] items-center gap-2 text-xs">
-                    <button className="truncate text-left hover:underline" onClick={() => void openExternal(`https://www.instagram.com/${a.owner}/`)}>
+                  <li
+                    key={a.owner}
+                    className="grid grid-cols-[9rem_1fr_2rem] items-center gap-2 text-xs"
+                  >
+                    <button
+                      className="truncate text-left hover:underline"
+                      onClick={() =>
+                        void openExternal(
+                          `https://www.instagram.com/${a.owner}/`
+                        )
+                      }
+                    >
                       @{a.owner}
                     </button>
-                    <span className="h-2 bg-status-bad/70" style={{ width: `${(a.n / maxAuthor) * 100}%` }} />
-                    <span className="tnum text-right text-muted-foreground">{a.n}</span>
+                    <span
+                      className="h-2 bg-status-bad/70"
+                      style={{ width: `${(a.n / maxAuthor) * 100}%` }}
+                    />
+                    <span className="text-right text-muted-foreground tnum">
+                      {a.n}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -326,11 +561,16 @@ function PersonCard({ p, reload, ai, auto, onOpenSettings }: {
                     <q className="italic">{c.text}</q>
                     <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                       <span className="tnum">
-                        {c.at ? `${c.approx ? "ok. " : ""}${fmtDT(c.at)}` : "czas nieznany"}
+                        {c.at
+                          ? `${c.approx ? "ok. " : ""}${fmtDT(c.at)}`
+                          : "czas nieznany"}
                       </span>
                       <span>pod rolką @{r.owner || "?"}</span>
                       {r.link && (
-                        <button className="inline-flex items-center gap-0.5 hover:underline" onClick={() => void openExternal(r.link)}>
+                        <button
+                          className="inline-flex items-center gap-0.5 hover:underline"
+                          onClick={() => void openExternal(r.link)}
+                        >
                           {r.link.replace(/^https:\/\/www\./, "")}
                           <ArrowUpRightIcon className="size-3" />
                         </button>
@@ -351,11 +591,22 @@ function PersonCard({ p, reload, ai, auto, onOpenSettings }: {
                     {list.map((r) => (
                       <li key={r.key} className="relative">
                         <span className="absolute top-1.5 -left-[17px] size-2 rounded-full bg-status-bad" />
-                        <ActivityLine row={r} showPerson={false} onLinkSaved={reload} />
+                        <ActivityLine
+                          row={r}
+                          showPerson={false}
+                          onLinkSaved={reload}
+                        />
                         {ai.results.analyses[r.reelKey] && (
                           <div className="mt-0.5 flex flex-col gap-0.5 pl-[3.1rem] text-[11px]">
-                            <TopicChips a={ai.results.analyses[r.reelKey]} labels={ai.results.topics} />
-                            {ai.results.analyses[r.reelKey].summary && <span className="text-muted-foreground">{ai.results.analyses[r.reelKey].summary}</span>}
+                            <TopicChips
+                              a={ai.results.analyses[r.reelKey]}
+                              labels={ai.results.topics}
+                            />
+                            {ai.results.analyses[r.reelKey].summary && (
+                              <span className="text-muted-foreground">
+                                {ai.results.analyses[r.reelKey].summary}
+                              </span>
+                            )}
                           </div>
                         )}
                       </li>
@@ -378,10 +629,15 @@ export function PeopleView() {
   const [comments, setComments] = React.useState<EmuComments>({})
   const [directory, setDirectory] = React.useState<Record<string, string>>({})
   const [withEmpty, setWithEmpty] = React.useState(false)
-  const [selected, setSelected] = React.useState<string | null>(() => takePendingPerson())
+  const [selected, setSelected] = React.useState<string | null>(() =>
+    takePendingPerson()
+  )
   const [error, setError] = React.useState("")
   const ai = useAi()
-  const [showAi, setShowAi] = React.useState(false)
+  const [showAi, setShowAi] = React.useState<false | "engine" | "prompts">(
+    false
+  )
+  const [showSearch, setShowSearch] = React.useState(false)
   const [auto, setAuto] = React.useState({ key: "", n: 0 })
   const analyzePerson = (k: string) => {
     setSelected(k)
@@ -390,7 +646,11 @@ export function PeopleView() {
 
   const load = React.useCallback(async () => {
     try {
-      const [it, cm, dir] = await Promise.all([fetchItems(), fetchComments(), fetchPeople()])
+      const [it, cm, dir] = await Promise.all([
+        fetchItems(),
+        fetchComments(),
+        fetchPeople(),
+      ])
       setItems(it)
       setComments(cm)
       setDirectory(dir)
@@ -410,10 +670,17 @@ export function PeopleView() {
   }, [load])
 
   const people = React.useMemo(
-    () => (items ? buildPeople(activityRows(items, comments), directory, withEmpty) : []),
+    () =>
+      items
+        ? buildPeople(activityRows(items, comments), directory, withEmpty)
+        : [],
     [items, comments, directory, withEmpty]
   )
-  const active = people.find((p) => p.key === selected) ?? people.filter((p) => !p.empty).sort((a, b) => b.last.localeCompare(a.last))[0]
+  const active =
+    people.find((p) => p.key === selected) ??
+    people
+      .filter((p) => !p.empty)
+      .sort((a, b) => b.last.localeCompare(a.last))[0]
   const stats = React.useMemo(() => {
     const act = people.filter((p) => !p.empty)
     return {
@@ -430,18 +697,29 @@ export function PeopleView() {
     <div className="flex h-full min-h-0 flex-col gap-4 p-4 xl:p-5">
       <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
         <div>
-          <h1 className="font-heading text-2xl font-semibold">Baza znajomych</h1>
-          <p className="text-sm text-muted-foreground">Konta, o których emulator coś zebrał: polubienia, komentarze, udostępnienia i kiedy.</p>
+          <h1 className="font-heading text-2xl font-semibold">
+            Baza znajomych
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Konta, o których emulator coś zebrał: polubienia, komentarze,
+            udostępnienia i kiedy.
+          </p>
         </div>
-        <div className="tnum flex gap-5 text-sm">
+        <div className="flex gap-5 text-sm tnum">
           <span>
             <b className="font-heading text-xl">{stats.people}</b> kont
           </span>
           <span>
-            <b className="font-heading text-xl text-status-bad">{stats.likes}</b> polubień
+            <b className="font-heading text-xl text-status-bad">
+              {stats.likes}
+            </b>{" "}
+            polubień
           </span>
           <span>
-            <b className="font-heading text-xl text-status-warn">{stats.comments}</b> komentarzy
+            <b className="font-heading text-xl text-status-warn">
+              {stats.comments}
+            </b>{" "}
+            komentarzy
           </span>
           <span>
             <b className="font-heading text-xl">{stats.reels}</b> rolek
@@ -449,27 +727,86 @@ export function PeopleView() {
         </div>
         <div className="ml-auto flex items-center gap-2 text-xs">
           <label className="flex items-center gap-1.5">
-            <input type="checkbox" checked={withEmpty} onChange={(e) => setWithEmpty(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={withEmpty}
+              onChange={(e) => setWithEmpty(e.target.checked)}
+            />
             pokaż obserwowanych bez aktywności ({Object.keys(directory).length})
           </label>
-          <Button size="xs" variant={showAi ? "secondary" : "outline"} onClick={() => setShowAi((v) => !v)}>
+          <Button
+            size="xs"
+            variant={showSearch ? "secondary" : "outline"}
+            onClick={() => setShowSearch((v) => !v)}
+          >
+            <SearchIcon data-icon="inline-start" />
+            Szukaj w komentarzach
+          </Button>
+          <Button
+            size="xs"
+            variant={showAi === "prompts" ? "secondary" : "outline"}
+            onClick={() =>
+              setShowAi((v) => (v === "prompts" ? false : "prompts"))
+            }
+          >
+            <SparklesIcon data-icon="inline-start" />
+            Instrukcje AI
+          </Button>
+          <Button
+            size="xs"
+            variant={showAi === "engine" ? "secondary" : "outline"}
+            onClick={() =>
+              setShowAi((v) => (v === "engine" ? false : "engine"))
+            }
+          >
             <CpuIcon data-icon="inline-start" />
             Silnik AI
             <span
               className={cn(
                 "size-1.5 rounded-full",
-                ai.status?.tools.ollama.ok && ai.status.tools.ollama.model ? "bg-status-good" : ai.status ? "bg-status-warn" : "bg-muted-foreground"
+                ai.status?.tools.ollama.ok && ai.status.tools.ollama.model
+                  ? "bg-status-good"
+                  : ai.status
+                    ? "bg-status-warn"
+                    : "bg-muted-foreground"
               )}
             />
-            {ai.status?.job?.running && <span className="tnum">{ai.status.job.done}/{ai.status.job.total}</span>}
+            {ai.status?.job?.running && (
+              <span className="tnum">
+                {ai.status.job.done}/{ai.status.job.total}
+              </span>
+            )}
           </Button>
-          <Button size="icon-xs" variant="ghost" onClick={() => void load()} aria-label="Odśwież">
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            onClick={() => void load()}
+            aria-label="Odśwież"
+          >
             <RefreshCwIcon />
           </Button>
         </div>
       </div>
       {error && <p className="text-xs text-status-bad">Silnik: {error}</p>}
-      {showAi && <AiSettings ai={ai} onClose={() => setShowAi(false)} />}
+      {showAi && (
+        <AiSettings
+          key={showAi}
+          ai={ai}
+          initialTab={showAi}
+          onClose={() => setShowAi(false)}
+        />
+      )}
+      {showSearch && items && (
+        <CommentSearch
+          items={items}
+          comments={comments}
+          ai={ai.results}
+          onClose={() => setShowSearch(false)}
+          onPerson={(k) =>
+            setSelected(people.some((p) => p.key === k) ? k : `?${k}`)
+          }
+        />
+      )}
 
       {!people.length ? (
         <Empty className="border">
@@ -478,7 +815,10 @@ export function PeopleView() {
               <UsersIcon />
             </EmptyMedia>
             <EmptyTitle>Baza jest pusta</EmptyTitle>
-            <EmptyDescription>Uruchom przeglądanie Rolki → Znajomi w zakładce Emulator — każda osoba, którą program zauważy, pojawi się tutaj.</EmptyDescription>
+            <EmptyDescription>
+              Uruchom przeglądanie Rolki → Znajomi w zakładce Emulator — każda
+              osoba, którą program zauważy, pojawi się tutaj.
+            </EmptyDescription>
           </EmptyHeader>
           <Button size="sm" onClick={() => navigate("emulator")}>
             <MonitorSmartphoneIcon data-icon="inline-start" />
@@ -487,9 +827,23 @@ export function PeopleView() {
         </Empty>
       ) : (
         <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <PeopleList people={people} selected={active?.key ?? null} onSelect={setSelected} onAnalyze={analyzePerson} aiDone={ai.results.profiles} />
+          <PeopleList
+            people={people}
+            selected={active?.key ?? null}
+            onSelect={setSelected}
+            onAnalyze={analyzePerson}
+            aiDone={ai.results.profiles}
+          />
           <div className="min-h-0 overflow-y-auto">
-            {active && <PersonCard p={active} reload={() => void load()} ai={ai} auto={auto} onOpenSettings={() => setShowAi(true)} />}
+            {active && (
+              <PersonCard
+                p={active}
+                reload={() => void load()}
+                ai={ai}
+                auto={auto}
+                onOpenSettings={() => setShowAi("engine")}
+              />
+            )}
           </div>
         </div>
       )}

@@ -564,11 +564,31 @@ const server = http.createServer(async (req, res) => {
           return sendJson(req, res, 409, { ok: false, error: { code: "BUSY", message: e.message } });
         }
 
+      case "/api/ai/prompts":
+        return sendJson(req, res, 200, { ok: true, ...reelAi.prompts(), topics: reelAi.topicsInfo() });
+
+      case "/api/ai/presets":
+        return sendJson(req, res, 200, { ok: true, ...reelAi.presetList() });
+
+      case "/api/ai/preset/apply":
+      case "/api/ai/preset/save":
+      case "/api/ai/preset/delete":
+        try {
+          const q = u.searchParams;
+          const id = q.get("id") || "";
+          const r = u.pathname.endsWith("apply") ? reelAi.applyPreset(id)
+            : u.pathname.endsWith("delete") ? reelAi.deletePreset(id)
+            : reelAi.savePreset({ id, name: q.get("name") || "", note: q.get("note") ?? undefined, data: q.get("data") ? JSON.parse(q.get("data")) : null });
+          return sendJson(req, res, 200, { ok: true, ...r });
+        } catch (e) {
+          return sendJson(req, res, 400, { ok: false, error: { code: "BAD_REQUEST", message: e.message } });
+        }
+
       case "/api/ai/stop":
         return sendJson(req, res, 200, { ok: true, job: reelAi.stop() });
 
       case "/api/ai/results":
-        return sendJson(req, res, 200, { ok: true, analyses: reelAi.getAnalyses(), profiles: reelAi.getProfiles(), topics: require("./reel-topics").TOPICS.map((t) => ({ id: t.id, label: t.label })) });
+        return sendJson(req, res, 200, { ok: true, analyses: reelAi.getAnalyses(), profiles: reelAi.getProfiles(), topics: reelAi.topicsInfo().map((t) => ({ id: t.id, label: t.label })) });
 
       case "/api/ai/forget":
         reelAi.forget(String(u.searchParams.get("reelKey") || ""));

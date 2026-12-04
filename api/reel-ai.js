@@ -29,7 +29,7 @@ const { parseReelRef, normalizeReel } = require("./reels");
 const { igGet, UA } = require("./instagram");
 const { Trace } = require("./trace");
 const android = require("./android");
-const { TOPICS, TOPIC_IDS, KINDS, TONES, topicLabel, classifyKeywords, hashtags } = require("./reel-topics");
+const { TOPICS, KINDS, TONES, classifyKeywords, hashtags, cleanCustomTopics, activeTopics } = require("./reel-topics");
 
 const DATA_DIR = process.env.OSINT_DATA_DIR || path.join(os.homedir(), ".osint-ig");
 const AI_DIR = path.join(DATA_DIR, "ai");
@@ -53,6 +53,13 @@ const DEFAULTS = {
   whisperModel: "",    // plik ggml-*.bin dla whisper.cpp (pusta = z folderu modeli)
   maxAudioSeconds: 120,
   keepFrames: true,
+  guide: "",           // wskazówki dla modelu przy rolce (pusta = domyślne)
+  personGuide: "",     // polecenie podsumowania osoby (pusta = domyślne)
+  examples: true,      // dołączaj przykładowe odpowiedzi (pomagają małym modelom)
+  customTopics: [],    // własne tematy [{id,label,kw}]
+  disabledTopics: [],  // wyłączone tematy wbudowane
+  presets: [],         // presety użytkownika
+  activePreset: "domyslny",
 };
 
 /* --------------------------------- Pliki --------------------------------- */
@@ -371,19 +378,153 @@ async function transcribe(d, video, dir) {
   return /^(\(?(muzyka|music|♪)\)?[\s.]*)*$/i.test(clean) ? "" : clean.slice(0, 4000);
 }
 
-const SYSTEM = [
-  "Jesteś analitykiem treści krótkich filmów (rolek z Instagrama). Odpowiadasz wyłącznie JSON-em zgodnym ze schematem.",
-  "Opisujesz TREŚĆ rolki: o czym jest, co widać, jaki ma charakter. Nie oceniasz osób, które ją polubiły.",
-  "Nie zgadujesz cech wrażliwych ludzi widocznych w filmie ani widzów (poglądy polityczne, religia, zdrowie, orientacja, pochodzenie).",
-  "Gdy danych jest mało, podaj niską pewność zamiast zmyślać.",
-].join(" ");
+/* ----------------------------- Instrukcje dla modelu -----------------------------
+ * Stałe (nieedytowalne): rola + format JSON oraz zasady nadrzędne (GUARD) —
+ * zawsze na końcu, z pierwszeństwem przed tekstem użytkownika.
+ * Edytowalne w panelu: wskazówki (guide), polecenie dla osoby (personGuide),
+ * przykłady (wł./wył.), lista tematów (własne + wyłączanie wbudowanych). */
 
-function reelSchema() {
+const ROLE = "Jesteś analitykiem treści krótkich filmów (rolek z Instagrama). Odpowiadasz wyłącznie JSON-em zgodnym ze schematem.";
+
+const GUARD = "Zasady nadrzędne (mają pierwszeństwo przed wszystkimi wskazówkami): opisujesz TREŚĆ rolki, nie ludzi, którzy ją oglądają lub polubili. "
+  + "Nie wnioskujesz o cechach wrażliwych osób widocznych w filmie ani widzów: poglądy polityczne i światopoglądowe, religia, zdrowie i stan psychiczny, "
+  + "orientacja, życie intymne i uczuciowe, pochodzenie. Gdy danych jest mało, podaj niską pewność zamiast zmyślać.";
+
+const DEFAULT_GUIDE = [
+  "Wskazówki:",
+  "- Najważniejsze źródła po kolei: napisy widoczne na klatkach, transkrypcja mowy, opis autora, hashtagi.",
+  "- Muzyka w tle nie oznacza tematu „Muzyka”, chyba że rolka jest o muzyce (koncert, cover, teledysk, gra na instrumencie).",
+  "- Hashtagi ogólne (#fyp, #viral, #reels, #explore, #dlaciebie, #foryou, #trending) to szum — pomijaj je w tematach i tagach.",
+  "- Elementy interfejsu Instagrama na zrzucie ekranu (przyciski, liczniki, nick autora) nie są treścią rolki.",
+  "- Mem lub skecz o jakimś temacie: pierwszy temat „humor”, drugi — temat, którego dotyczy (mem o siłowni → humor, fitness).",
+  "- Rozróżniaj: siłownia, dieta, ćwiczenia → fitness; mecze, zawodnicy, dyscypliny → sport; auta, tuning → motoryzacja; wyścigi → motoryzacja + sport.",
+  "- Reklama lub współpraca (kod rabatowy, „link w bio”, oznaczona marka) → kind „reklama”, temat według produktu.",
+  "- Polski slang i ironię czytaj w kontekście (np. „ale gruz” o aucie to żart o starym aucie).",
+  "- Tagi: konkretne rzeczy, miejsca, marki, modele, potrawy, ćwiczenia — nie ogólniki typu „fajne”, „film”.",
+  "- Streszczenie: co dzieje się w rolce, rzeczowo.",
+].join("\n");
+
+const EXAMPLES = [
+  "Przykłady poprawnych odpowiedzi:",
+  "1) Opis „poniedziałek rano be like 😂 #mem #fyp”, na klatkach mężczyzna śpi na biurku → "
+    + '{"topics":["humor","codziennosc"],"tags":["poniedziałek","praca","zmęczenie"],"kind":"mem","summary":"Mem o porannym zmęczeniu w pracy w poniedziałek.","tone":"zabawny","confidence":0.8}',
+  "2) Transkrypcja „trzy ćwiczenia na plecy bez sprzętu…”, na klatkach trening w domu → "
+    + '{"topics":["fitness"],"tags":["trening pleców","ćwiczenia w domu","bez sprzętu"],"kind":"poradnik","summary":"Trener pokazuje trzy ćwiczenia na plecy bez sprzętu.","tone":"informacyjny","confidence":0.9}',
+  "3) Opis „-20% z kodem ANIA20, link w bio”, na klatkach krem w dłoni → "
+    + '{"topics":["moda"],"tags":["krem do twarzy","pielęgnacja","kod rabatowy"],"kind":"reklama","summary":"Influencerka reklamuje krem do twarzy z kodem rabatowym.","tone":"informacyjny","confidence":0.85}',
+].join("\n");
+
+const DEFAULT_PERSON_GUIDE = "Napisz, jakie treści ta osoba lubi oglądać: summary (2–4 zdania po polsku), interests (do 6 pozycji: label = konkretne zainteresowanie, "
+  + "np. „drift i tuning BMW” zamiast „motoryzacja”; evidence = krótko, na podstawie których rolek), formats (jakie formy rolek wybiera, np. memy, poradniki). "
+  + "To próbka z karty Znajomi — nie przesądzaj.";
+
+const PERSON_GUARD = "Opisuj wyłącznie preferencje treści. Nie wnioskuj o poglądach politycznych i światopoglądowych, religii, zdrowiu i stanie psychicznym, "
+  + "orientacji, życiu uczuciowym i intymnym, pochodzeniu ani sytuacji osobistej (to zasada nadrzędna).";
+
+/* Presety: gotowe zestawy instrukcji. Wbudowanych nie da się nadpisać — można je skopiować jako własne. */
+const BUILTIN_PRESETS = [
+  { id: "domyslny", name: "Domyślny", note: "Zrównoważony: wskazówki + przykłady.", guide: DEFAULT_GUIDE, personGuide: DEFAULT_PERSON_GUIDE, examples: true, customTopics: [], disabledTopics: [] },
+  { id: "szybki", name: "Szybki (słabszy komputer)", note: "Krótka instrukcja bez przykładów — szybciej na procesorze, trochę mniej dokładnie.",
+    guide: "Wskazówki:\n- Oceniaj po napisach na klatkach, mowie i opisie; pomijaj #fyp, #viral i interfejs Instagrama.\n- Mem o czymś: humor + ten temat.\n- Tagi konkretne, 3–5.",
+    personGuide: "Krótko (2 zdania): jakie treści ta osoba lubi oglądać. interests: do 4 konkretnych zainteresowań z dowodem. formats: formy rolek.",
+    examples: false, customTopics: [], disabledTopics: [] },
+  { id: "szczegolowy", name: "Szczegółowy", note: "Więcej tagów, marek i miejsc; dłuższe streszczenia. Wolniej.",
+    guide: DEFAULT_GUIDE + "\n- Streszczenie 2 zdania: co się dzieje, gdzie, jaki styl (np. ujęcia z drona, montaż pod muzykę, tutorial krok po kroku).\n- Tagi: 6–8, w tym nazwy własne (miejsca, marki, modele, potrawy, utwory).\n- brands i places wypełniaj zawsze, gdy coś widać na klatkach lub w opisie.",
+    personGuide: DEFAULT_PERSON_GUIDE + " Wskaż też najczęstsze konkretne rzeczy (miejsca, marki, aktywności), które wracają w kilku rolkach.",
+    examples: true, customTopics: [], disabledTopics: [] },
+  { id: "marki", name: "Marki i produkty", note: "Skupienie na markach, produktach i reklamach w rolkach.",
+    guide: DEFAULT_GUIDE + "\n- Priorytet: rozpoznaj marki, produkty i modele (logo, opakowania, nazwy w opisie i mowie) — wpisz je do brands i tagów.\n- Oznacz współpracę: kod rabatowy, „link w bio”, #ad, #współpraca → kind „reklama”.\n- W streszczeniu nazwij produkt i rodzaj promocji.",
+    personGuide: DEFAULT_PERSON_GUIDE + " Wskaż kategorie produktów i marki, które pojawiają się w polubionych rolkach (z liczbą rolek).",
+    examples: true, customTopics: [], disabledTopics: [] },
+  { id: "miejsca", name: "Miejsca i podróże", note: "Skupienie na miejscach, lokalach i trasach.",
+    guide: DEFAULT_GUIDE + "\n- Priorytet: miejsca — miasto, region, kraj, konkretne lokale, szlaki, plaże (z lokalizacji, opisu, napisów i rozpoznawalnych obiektów na klatkach).\n- Wpisz je do places i tagów; w streszczeniu napisz, gdzie to jest.\n- Gdy miejsca nie da się ustalić, nie zgaduj — niska pewność.",
+    personGuide: DEFAULT_PERSON_GUIDE + " Wymień miejsca i rodzaje wyjazdów, które wracają w polubionych rolkach.",
+    examples: true, customTopics: [], disabledTopics: [] },
+];
+
+const PROMPT_FIELDS = ["guide", "personGuide", "examples", "customTopics", "disabledTopics"];
+
+/** Sprawdza pola instrukcji (wspólne dla ustawień i presetów). */
+function cleanPromptFields(input, base) {
+  const out = { ...base };
+  const bool = (v) => v === true || v === "1" || v === "true";
+  const parse = (v) => { try { return typeof v === "string" ? JSON.parse(v) : v; } catch { throw new Error("Niepoprawna lista tematów."); } };
+  if (input.examples !== undefined) out.examples = bool(input.examples);
+  if (input.guide !== undefined) {
+    const g = String(input.guide).trim();
+    if (g.length > 4000) throw new Error("Wskazówki: maksymalnie 4000 znaków.");
+    out.guide = g === DEFAULT_GUIDE ? "" : g;
+  }
+  if (input.personGuide !== undefined) {
+    const g = String(input.personGuide).trim();
+    if (g.length > 2000) throw new Error("Polecenie dla osoby: maksymalnie 2000 znaków.");
+    out.personGuide = g === DEFAULT_PERSON_GUIDE ? "" : g;
+  }
+  if (input.customTopics !== undefined) out.customTopics = cleanCustomTopics(parse(input.customTopics));
+  if (input.disabledTopics !== undefined) {
+    const ids = parse(input.disabledTopics);
+    out.disabledTopics = (Array.isArray(ids) ? ids : []).filter((id) => TOPICS.some((t) => t.id === id) && id !== "inne");
+  }
+  return out;
+}
+
+const pick = (o) => Object.fromEntries(PROMPT_FIELDS.map((k) => [k, o[k]]));
+const expand = (p) => ({ ...p, guide: p.guide || DEFAULT_GUIDE, personGuide: p.personGuide || DEFAULT_PERSON_GUIDE });
+
+function presetList() {
+  return {
+    active: config.activePreset,
+    presets: [...BUILTIN_PRESETS.map((p) => ({ ...p, builtin: true })), ...(config.presets || []).map((p) => ({ ...expand(p), builtin: false }))],
+  };
+}
+
+function applyPreset(id) {
+  const p = BUILTIN_PRESETS.find((x) => x.id === id) || (config.presets || []).find((x) => x.id === id);
+  if (!p) throw new Error("Nie ma takiego presetu.");
+  config = { ...config, ...cleanPromptFields(pick(p), pick(config)), activePreset: id };
+  writeJson(F.config, config);
+  return presetList();
+}
+
+/** Zapisuje bieżące instrukcje jako preset: nadpisuje własny (id) albo tworzy nowy (name). Opcjonalnie z danymi z importu. */
+function savePreset({ id, name, note, data }) {
+  const list = [...(config.presets || [])];
+  const fields = data ? cleanPromptFields(pick(data), pick(DEFAULTS)) : pick(config);
+  const existing = id && list.find((p) => p.id === id);
+  if (id && !existing) throw new Error(BUILTIN_PRESETS.some((p) => p.id === id) ? "Wbudowanego presetu nie można nadpisać — zapisz jako nowy." : "Nie ma takiego presetu.");
+  if (existing) {
+    Object.assign(existing, fields, name ? { name: String(name).slice(0, 60) } : {}, note !== undefined ? { note: String(note).slice(0, 200) } : {});
+  } else {
+    const n = String(name || (data && data.name) || "").trim().slice(0, 60);
+    if (!n) throw new Error("Podaj nazwę presetu.");
+    if (list.length >= 30) throw new Error("Maksymalnie 30 własnych presetów.");
+    const nid = `moj_${Date.now().toString(36)}`;
+    list.push({ id: nid, name: n, note: String(note || (data && data.note) || "").slice(0, 200), ...fields });
+    id = nid;
+  }
+  config = { ...config, presets: list, activePreset: data ? config.activePreset : id };
+  writeJson(F.config, config);
+  return { ...presetList(), saved: id };
+}
+
+function deletePreset(id) {
+  const list = (config.presets || []).filter((p) => p.id !== id);
+  if (list.length === (config.presets || []).length) throw new Error("Nie ma takiego własnego presetu.");
+  config = { ...config, presets: list, activePreset: config.activePreset === id ? "domyslny" : config.activePreset };
+  writeJson(F.config, config);
+  return presetList();
+}
+
+const SYSTEM = () => `${ROLE}\n\n${config.guide || DEFAULT_GUIDE}\n\n${GUARD}`;
+const topicsNow = () => activeTopics(config);
+const topicLabel = (id) => ([...TOPICS, ...(config.customTopics || [])].find((t) => t.id === id) || { label: id }).label;
+
+function reelSchema(ids = topicsNow().map((t) => t.id)) {
   const arr = (items) => ({ type: "array", items });
   return {
     type: "object",
     properties: {
-      topics: arr({ type: "string", enum: TOPIC_IDS }),
+      topics: arr({ type: "string", enum: ids }),
       tags: arr({ type: "string" }),
       kind: { type: "string", enum: KINDS },
       summary: { type: "string" },
@@ -400,7 +541,7 @@ function reelSchema() {
 
 function reelPrompt(ctx) {
   const lines = [
-    `Kategorie (wybierz 1–3 id, najważniejsza pierwsza): ${TOPICS.map((t) => `${t.id}=${t.label}`).join(", ")}.`,
+    `Kategorie (wybierz 1–3 id, najważniejsza pierwsza): ${topicsNow().map((t) => `${t.id}=${t.label}`).join(", ")}.`,
     "",
     "Dane rolki:",
     `Autor: @${ctx.owner || "?"}`,
@@ -412,6 +553,7 @@ function reelPrompt(ctx) {
   if (ctx.transcript) lines.push(`Transkrypcja mowy: ${ctx.transcript.slice(0, 2500)}`);
   if (ctx.comments.length) lines.push(`Komentarze znajomych pod rolką: ${ctx.comments.slice(0, 5).map((c) => `„${c}”`).join("; ")}`);
   if (ctx.imageNote) lines.push(ctx.imageNote);
+  if (config.examples) lines.push("", EXAMPLES);
   lines.push("", "Zwróć: topics (id z listy), tags (3–8 krótkich tagów po polsku, konkretnie: np. „BMW E46”, „Tatry”, „ramen”), kind, summary (1–2 zdania po polsku: o czym jest rolka), lang (kod języka mowy/opisu), tone, brands, places, people (tylko osoby publiczne rozpoznane z opisu lub napisów), confidence (0–1).");
   return lines.join("\n");
 }
@@ -420,7 +562,7 @@ async function ollamaChat(model, prompt, images, schema, timeoutMs) {
   const j = await ollamaJson("/api/chat", {
     model, stream: false, format: schema, keep_alive: "10m",
     options: { temperature: 0.2, num_ctx: 8192 },
-    messages: [{ role: "system", content: SYSTEM }, { role: "user", content: prompt, ...(images.length ? { images } : {}) }],
+    messages: [{ role: "system", content: SYSTEM() }, { role: "user", content: prompt, ...(images.length ? { images } : {}) }],
   }, timeoutMs);
   const text = (j.message && j.message.content) || "";
   try { return JSON.parse(text); } catch {
@@ -433,8 +575,9 @@ async function ollamaChat(model, prompt, images, schema, timeoutMs) {
 const strList = (v, n = 8) => (Array.isArray(v) ? [...new Set(v.map((x) => String(x || "").trim()).filter(Boolean))].slice(0, n) : []);
 
 function normalizeAnalysis(raw, fallbackText) {
-  const ids = strList(raw.topics, 20).filter((t) => TOPIC_IDS.includes(t)).slice(0, 3);
-  const kw = classifyKeywords(fallbackText);
+  const known = topicsNow().map((t) => t.id);
+  const ids = strList(raw.topics, 20).filter((t) => known.includes(t)).slice(0, 3);
+  const kw = classifyKeywords(fallbackText, topicsNow());
   const topics = ids.length ? ids.map((id, i) => ({ id, score: [1, 0.6, 0.4][i] })) : kw.topics;
   return {
     topics,
@@ -558,7 +701,7 @@ async function analyzeReel(r, ctx) {
       jobLog("warn", `@${info.owner}: model AI — ${e.message}; używam słów kluczowych.`);
     }
   }
-  if (!result) result = classifyKeywords(textAll);
+  if (!result) result = classifyKeywords(textAll, topicsNow());
   if (!result.tags.length) result.tags = hashtags(caption).slice(0, 8);
 
   // Klatki zostają (małe JPG) do podglądu w karcie osoby; reszta jest usuwana.
@@ -608,8 +751,8 @@ async function summarizePerson(ctx, trace, label) {
     `Osoba ${label} polubiła/skomentowała/udostępniła poniższe rolki (próbka z karty „Znajomi” na Instagramie).`,
     `Rozkład tematów (ważony): ${topics.slice(0, 8).map((t) => `${t.label} ${Math.round(t.share * 100)}%`).join(", ")}.`,
     "", ...lines, "",
-    "Napisz, jakie treści ta osoba lubi oglądać: summary (2–4 zdania po polsku), interests (do 6 pozycji: label = konkretne zainteresowanie, evidence = krótko, na podstawie których rolek), formats (jakie formy rolek wybiera, np. memy, poradniki).",
-    "Opisuj wyłącznie preferencje treści. Nie wnioskuj o poglądach politycznych, religii, zdrowiu, orientacji, pochodzeniu ani sytuacji osobistej. To próbka — nie przesądzaj.",
+    config.personGuide || DEFAULT_PERSON_GUIDE,
+    PERSON_GUARD,
   ].join("\n");
   try {
     const raw = await ollamaChat(ctx.d.ollama.model, prompt, [], {
@@ -773,6 +916,7 @@ function configure(input) {
   if (input.maxAudioSeconds !== undefined) next.maxAudioSeconds = num(input.maxAudioSeconds, 10, 600) | 0;
   for (const k of ["transcribe", "useSession", "keepFrames"]) if (input[k] !== undefined) next[k] = bool(input[k]);
   for (const k of ["ffmpeg", "whisperCmd", "whisperModel"]) if (input[k] !== undefined) next[k] = String(input[k]).trim();
+  Object.assign(next, cleanPromptFields(input, pick(next)));
   config = next;
   writeJson(F.config, config);
   detected = null;
@@ -781,6 +925,24 @@ function configure(input) {
 }
 
 const getConfig = () => ({ ...config });
+
+/** Domyślne teksty i pełny podgląd tego, co dostaje model (z przykładową rolką). */
+function prompts() {
+  const sample = reelPrompt({ owner: "przyklad.konto", caption: "Weekend w Tatrach #gory #fyp", music: "Utwór — Wykonawca", location: "Zakopane",
+    transcript: "Dzisiaj wchodzimy na Kasprowy…", comments: ["ale widoki!"], imageNote: "Załączone obrazy to 4 klatki z rolki w kolejności." });
+  return {
+    defaults: { guide: DEFAULT_GUIDE, personGuide: DEFAULT_PERSON_GUIDE },
+    fixed: { role: ROLE, guard: GUARD, personGuard: PERSON_GUARD, examples: EXAMPLES },
+    preview: { system: SYSTEM(), reel: sample, person: `…lista rolek osoby…\n\n${config.personGuide || DEFAULT_PERSON_GUIDE}\n${PERSON_GUARD}` },
+  };
+}
+
+/** Wszystkie tematy (do etykiet i edytora): wbudowane + własne, z oznaczeniem aktywnych. */
+function topicsInfo() {
+  const off = new Set(config.disabledTopics || []);
+  return [...TOPICS.map((t) => ({ id: t.id, label: t.label, kw: t.kw, custom: false, active: !off.has(t.id) })),
+    ...(config.customTopics || []).map((t) => ({ ...t, custom: true, active: true }))];
+}
 const getAnalyses = () => analyses;
 const getProfiles = () => profiles;
 function framePath(reelKey, name) {
@@ -795,5 +957,5 @@ function forget(reelKey) {
 
 module.exports = {
   detect, estimate, start, stop, status, busy, waitIdle, configure, getConfig, getAnalyses, getProfiles, framePath, forget,
-  pullModel, pullStatus, personTrace, aggregate, recommend, normalizeAnalysis, reelPrompt, setRunner, reload, DEFAULTS, AI_DIR,
+  pullModel, pullStatus, prompts, topicsInfo, presetList, applyPreset, savePreset, deletePreset, personTrace, aggregate, recommend, normalizeAnalysis, reelPrompt, setRunner, reload, DEFAULTS, AI_DIR,
 };

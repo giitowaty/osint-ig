@@ -30,6 +30,44 @@ export interface AiConfig {
   whisperModel: string
   maxAudioSeconds: number
   keepFrames: boolean
+  guide: string
+  personGuide: string
+  examples: boolean
+  customTopics: AiTopic[]
+  disabledTopics: string[]
+  presets: AiPreset[]
+  activePreset: string
+}
+
+export interface AiTopic {
+  id: string
+  label: string
+  kw: string[]
+  custom?: boolean
+  active?: boolean
+}
+
+/** Pola instrukcji modelu — to, co zapisuje preset. */
+export interface AiPromptFields {
+  guide: string
+  personGuide: string
+  examples: boolean
+  customTopics: AiTopic[]
+  disabledTopics: string[]
+}
+
+export interface AiPreset extends AiPromptFields {
+  id: string
+  name: string
+  note?: string
+  builtin?: boolean
+}
+
+export interface AiPrompts {
+  defaults: { guide: string; personGuide: string }
+  fixed: { role: string; guard: string; personGuard: string; examples: string }
+  preview: { system: string; reel: string; person: string }
+  topics: AiTopic[]
 }
 
 export interface AiEstimate {
@@ -140,10 +178,24 @@ async function aiGet<T>(path: string, withSession = false): Promise<T> {
 
 export const fetchAiStatus = (refresh = false) => aiGet<AiStatus & { ok: true }>(`/api/ai/status${refresh ? "?refresh=1" : ""}`)
 export const fetchAiResults = () => aiGet<AiResults & { ok: true }>("/api/ai/results")
-export function saveAiConfig(c: Partial<AiConfig>) {
+export function saveAiConfig(c: Partial<Omit<AiConfig, "customTopics">> & { customTopics?: { label: string; kw: string[] }[] }) {
   const q = new URLSearchParams()
-  for (const [k, v] of Object.entries(c)) q.set(k, typeof v === "boolean" ? (v ? "1" : "0") : String(v))
+  for (const [k, v] of Object.entries(c)) q.set(k, typeof v === "boolean" ? (v ? "1" : "0") : typeof v === "object" ? JSON.stringify(v) : String(v))
   return aiGet<{ config: AiConfig }>(`/api/ai/config/save?${q}`).then((r) => r.config)
+}
+
+export const fetchPrompts = () => aiGet<AiPrompts & { ok: true }>("/api/ai/prompts")
+type PresetList = { presets: AiPreset[]; active: string; saved?: string }
+export const fetchPresets = () => aiGet<PresetList>("/api/ai/presets")
+export const applyPreset = (id: string) => aiGet<PresetList>(`/api/ai/preset/apply?id=${encodeURIComponent(id)}`)
+export const deletePreset = (id: string) => aiGet<PresetList>(`/api/ai/preset/delete?id=${encodeURIComponent(id)}`)
+export function savePreset(o: { id?: string; name?: string; note?: string; data?: unknown }) {
+  const q = new URLSearchParams()
+  if (o.id) q.set("id", o.id)
+  if (o.name) q.set("name", o.name)
+  if (o.note !== undefined) q.set("note", o.note)
+  if (o.data) q.set("data", JSON.stringify(o.data))
+  return aiGet<PresetList>(`/api/ai/preset/save?${q}`)
 }
 const personQ = (person: string, force: boolean) => `person=${encodeURIComponent(person)}${force ? "&force=1" : ""}`
 export const estimateAi = (person: string, force = false) =>

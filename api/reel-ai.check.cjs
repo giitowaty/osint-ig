@@ -157,3 +157,38 @@ test("without Ollama and ffmpeg: keyword engine and honest warnings", async () =
     assert.ok(est.warnings.some((w) => /Bez sesji/.test(w)));
   } finally { global.fetch = original; }
 });
+
+test("instructions: editable guide, guard always last, custom topics validated, presets save/apply/delete", () => {
+  ai.configure({ guide: "Moje zasady: skup się na autach.", examples: "0", customTopics: JSON.stringify([{ label: "Wędkarstwo", kw: "ryby, wędka" }]), disabledTopics: JSON.stringify(["taniec", "inne"]) });
+  const pr = ai.prompts();
+  assert.match(pr.preview.system, /Moje zasady: skup się na autach\.[\s\S]*Zasady nadrzędne/);
+  assert.ok(pr.preview.system.trim().endsWith(pr.fixed.guard));
+  assert.match(pr.preview.reel, /u_wedkarstwo=Wędkarstwo/);
+  assert.doesNotMatch(pr.preview.reel, /taniec=/);
+  assert.doesNotMatch(pr.preview.reel, /Przykłady poprawnych/);
+  assert.ok(ai.topicsInfo().some((t) => t.id === "inne" && t.active));
+  // Kategorie o cechach wrażliwych osób są odrzucane.
+  assert.throws(() => ai.configure({ customTopics: JSON.stringify([{ label: "Poglądy polityczne" }]) }), /wrażliwych/);
+  assert.throws(() => ai.configure({ customTopics: JSON.stringify([{ label: "Szuka związku" }]) }), /wrażliwych/);
+
+  // Presety: zapis bieżących jako nowy, nadpisanie, przełączanie, wbudowanych nie da się nadpisać.
+  const saved = ai.savePreset({ name: "Auta" });
+  assert.equal(saved.active, saved.saved);
+  const mine = saved.presets.find((p) => p.id === saved.saved);
+  assert.equal(mine.guide, "Moje zasady: skup się na autach.");
+  assert.equal(mine.customTopics[0].label, "Wędkarstwo");
+  ai.applyPreset("szybki");
+  assert.equal(ai.getConfig().examples, false);
+  assert.match(ai.prompts().preview.system, /pomijaj #fyp/);
+  assert.equal(ai.getConfig().customTopics.length, 0);
+  assert.throws(() => ai.savePreset({ id: "szybki" }), /Wbudowanego/);
+  ai.applyPreset(saved.saved);
+  assert.equal(ai.getConfig().guide, "Moje zasady: skup się na autach.");
+  // Import presetu z pliku nie przełącza aktywnego.
+  const imp = ai.savePreset({ data: { name: "Z pliku", guide: "Zasady z pliku", examples: true } });
+  assert.equal(imp.active, saved.saved);
+  assert.ok(imp.presets.some((p) => p.name === "Z pliku" && p.guide === "Zasady z pliku"));
+  assert.equal(ai.deletePreset(saved.saved).active, "domyslny");
+  ai.applyPreset("domyslny");
+  assert.equal(ai.getConfig().guide, "");
+});
