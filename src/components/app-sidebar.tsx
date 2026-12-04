@@ -7,6 +7,7 @@ import {
   CircleAlertIcon,
   EyeIcon,
   EyeOffIcon,
+  HeartIcon,
   HistoryIcon,
   ImagesIcon,
   KeyRoundIcon,
@@ -348,6 +349,7 @@ export function AppSidebar({ onCommand }: { onCommand: () => void }) {
               <NavItem view="network" icon={WaypointsIcon} label="Graf powiązań" />
               <NavItem view="influence" icon={MedalIcon} label="Wpływ i centralność" />
               <NavItem view="compare" icon={ColumnsIcon} label="Porównanie profili" />
+              <NavItem view="likes" icon={HeartIcon} label="Polubienia rolek" />
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

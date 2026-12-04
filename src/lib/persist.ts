@@ -208,3 +208,25 @@ export function importSession(json: unknown): number {
   })
   return n
 }
+
+/* Proste klucz–wartość w tej samej bazie (np. moduł „Polubienia rolek”). */
+export async function kvGet<T>(key: string): Promise<T | undefined> {
+  const db = await database()
+  try {
+    const tx = db.transaction(STORE, "readonly")
+    const done = committed(tx)
+    const v = await result<T | undefined>(tx.objectStore(STORE).get(key))
+    await done
+    return v
+  } finally { db.close() }
+}
+export async function kvSet(key: string, value: unknown): Promise<void> {
+  const db = await database()
+  try {
+    const tx = db.transaction(STORE, "readwrite")
+    const done = committed(tx)
+    if (value === undefined) tx.objectStore(STORE).delete(key)
+    else tx.objectStore(STORE).put(value, key)
+    await done
+  } finally { db.close() }
+}

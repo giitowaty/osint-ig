@@ -3,7 +3,7 @@ import * as React from "react"
 import { analyze } from "@/lib/actions"
 import { getState, navigate, useStore, type View } from "@/lib/store"
 
-const VIEWS: View[] = ["overview", "content", "audience", "network", "influence", "activity", "session", "tools", "compare"]
+const VIEWS: View[] = ["overview", "content", "audience", "network", "influence", "activity", "session", "tools", "compare", "likes"]
 
 function parse(hash: string): { view: View; user: string | null } {
   const [, v, u] = hash.replace(/^#/, "").split("/")

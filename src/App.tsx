@@ -28,6 +28,7 @@ import { AudienceView } from "@/views/audience-view"
 import { CompareView } from "@/views/compare-view"
 import { ContentView } from "@/views/content-view"
 import { InfluenceView } from "@/views/influence-view"
+import { LikesView } from "@/views/likes-view"
 import { NetworkView } from "@/views/network-view"
 import { OverviewView } from "@/views/overview-view"
 import { SessionView } from "@/views/session-view"
@@ -43,6 +44,7 @@ const VIEW_TITLE: Record<View, string> = {
   session: "Sesja IG",
   tools: "Narzędzia",
   compare: "Porównanie",
+  likes: "Polubienia rolek",
 }
 
 function RunningIndicator() {
@@ -190,6 +192,8 @@ function CurrentView() {
       return <ToolsView />
     case "compare":
       return <CompareView />
+    case "likes":
+      return <LikesView />
   }
 }
 

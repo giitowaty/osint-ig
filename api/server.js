@@ -24,6 +24,7 @@ const { createExtensionBridge } = require("./extension-bridge");
 const {
   fetchProfileUser, fetchFriendList, fetchFollowersPage, fetchWhoami, usersFromResponse, cooldownState, resetCooldown, UA,
 } = require("./instagram");
+const { parseReelRef, fetchReelLikers, fetchUserReels } = require("./reels");
 const {
   buildPayload, buildPayloadTraced, normalizePosts, collectConnections, estimateAudience,
 } = require("./normalize");
@@ -373,6 +374,25 @@ const server = http.createServer(async (req, res) => {
         return runJob(req, res, u, `followers @${username}`, (trace) => fetchFollowersPage(trace, username, userId, session, cursor, count));
       }
 
+      case "/api/reels/user": {
+        // Ostatnie rolki profilu (moduł „Polubienia rolek”).
+        const username = parseUsername(u.searchParams.get("username"));
+        const limit = parseInt(u.searchParams.get("limit"), 10) || 12;
+        const session = readSession(req, true);
+        return runJob(req, res, u, `reels @${username}`, (trace) => {
+          trace.log("info", `Rolki @${username}, limit ${limit}`);
+          return fetchUserReels(trace, username, session, limit);
+        });
+      }
+
+      case "/api/reels/likers": {
+        // Kto polubił rolkę: dane rolki + lista polubień (+ top_likers wskazani przez IG).
+        const ref = parseReelRef(u.searchParams.get("reel"));
+        const limit = Math.min(Math.max(1, parseInt(u.searchParams.get("limit"), 10) || 1000), 5000);
+        const session = readSession(req, true);
+        return runJob(req, res, u, `likers ${ref.code || ref.id}`, (trace) => fetchReelLikers(trace, ref, session, limit));
+      }
+
       case "/api/img":
         return proxyImage(req, res, u);
 
@@ -380,7 +400,7 @@ const server = http.createServer(async (req, res) => {
         if (u.pathname.startsWith("/api/")) {
           return sendJson(req, res, 404, {
             ok: false,
-            error: { code: "NOT_FOUND", message: `Nieznany endpoint ${u.pathname}.`, hint: "Dostępne: /api/health, /api/profile, /api/list, /api/whoami, /api/img." },
+            error: { code: "NOT_FOUND", message: `Nieznany endpoint ${u.pathname}.`, hint: "Dostępne: /api/health, /api/profile, /api/list, /api/whoami, /api/reels/user, /api/reels/likers, /api/img." },
           });
         }
         return serveStatic(req, res, u.pathname);

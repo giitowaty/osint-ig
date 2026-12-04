@@ -249,3 +249,47 @@ export type TraceEvent =
       t: number
       at: string
     }
+
+/* ------------------------- Polubienia rolek (/api/reels) ------------------------- */
+
+export interface Reel {
+  code: string
+  id: string
+  url: string
+  owner: string
+  ownerAvatar?: string
+  caption: string
+  isReel: boolean
+  likeCount: number | null
+  commentCount: number | null
+  playCount: number | null
+  takenAt: string | null
+  thumb: string
+  likesHidden: boolean
+  /** Obserwowane przez konto sesji osoby, które IG pokazuje jako „Lubi to: X”. */
+  topLikers: string[]
+}
+
+export interface ReelLiker {
+  username: string
+  id: string
+  fullName: string
+  avatar: string
+  private: boolean
+  verified: boolean
+}
+
+export interface ReelLikersResult {
+  ok: true
+  reel: Reel
+  likers: ReelLiker[]
+  likerCount: number
+  truncated: boolean
+}
+
+export interface UserReels {
+  ok: true
+  username: string
+  userId: string
+  reels: Reel[]
+}

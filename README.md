@@ -6,6 +6,22 @@ styl Sera) oraz **aplikacja desktop** (Tauri 2) z wbudowanym silnikiem. Dane
 pobiera lokalny **backend w Node bez zależności runtime**, który obchodzi CORS,
 dokłada nagłówki wymagane przez Instagram i strumieniuje postęp na żywo.
 
+## Polubienia rolek (zakładka *Sieć → Polubienia rolek*, `#/likes`)
+
+Kto z Twoich znajomych polubił jaką rolkę — z linkiem do każdej rolki.
+
+- **Źródła rolek**: wklejone linki (`https://www.instagram.com/reel/KOD/`, z telefonu: *Udostępnij → Kopiuj link*)
+  albo ostatnie rolki wskazanych profili (np. wszystkich z sesji badawczej, 1–60 na profil).
+- **Znajomi**: obserwowani przez konto sesji (jedno kliknięcie), profile z sesji badawczej albo wklejona lista.
+- Dla każdej rolki backend pobiera listę polubień (`/api/reels/likers`) i krzyżuje ją ze znajomymi. Dodatkowo
+  liczą się osoby, które IG sam wskazuje przy rolce („Lubi to: X i inni” → `top_likers`), oznaczone jako **IG**.
+- Wyniki **wg znajomego** (kto → linki do polubionych rolek) i **wg rolki** (rolka → kto ze znajomych polubił),
+  filtr, eksport **CSV/JSON**; zapis lokalny w IndexedDB (bez ciasteczek).
+- Wymaga sesji IG; między rolkami losowa pauza 2–8 s, przy limicie/checkpoincie skan sam się zatrzymuje.
+- **Wyświetleń** konkretnych osób IG nie udostępnia (tylko licznik) — moduł zbiera wyłącznie polubienia.
+  IG zwraca do ~1000 ostatnich polubień rolki; przy większych rolkach lista jest niepełna (widać to w wynikach).
+- Endpointy: `GET /api/reels/likers?reel=<link|kod>`, `GET /api/reels/user?username=<nick>&limit=12`.
+
 ## Nowe w 0.5
 
 - **Sesja zapisywana lokalnie** (IndexedDB): profile, listy, notatki i tagi wracają po odświeżeniu i restarcie.
