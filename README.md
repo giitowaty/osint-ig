@@ -61,6 +61,8 @@ Po zatrzymaniu przeglądania najedź na osobę na liście → **Analizuj AI**. P
 W karcie osoby: podsumowanie, rozkład tematów (komentarz waży 2×, polubienie 1×) z oznaczeniem tematów, które pojawiają się
 u niej częściej niż średnio w bazie (np. „2.4×”), najczęstsze tagi i lista przeanalizowanych rolek z klatkami i transkrypcją.
 
+- **Instalacja jednym poleceniem** (Ollama, ffmpeg, whisper.cpp, model mowy i model AI dobrany do komputera, ścieżki zapisane w ustawieniach):
+  Windows: `powershell -ExecutionPolicy Bypass -File scripts\install-ai.ps1`, macOS/Linux: `bash scripts/install-ai.sh`. Potem uruchom OSINT-IG ponownie.
 - **Lekko**: nic nie jest wymagane. Bez Ollamy działa klasyfikator słów kluczowych, bez ffmpeg — miniatura/zrzut, bez whispera — bez mowy.
   Przycisk **Silnik AI** pokazuje sprzęt, dobiera model (`gemma3:4b` na zwykłym komputerze, `qwen2.5vl:7b` przy karcie z ≥8 GB,
   `gemma3:1b` przy małej ilości RAM) i pozwala pobrać go jednym kliknięciem (oraz model whisper `ggml-base.bin`).
