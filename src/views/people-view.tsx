@@ -12,6 +12,8 @@ import {
   Repeat2Icon,
   ScanSearchIcon,
   SearchIcon,
+  SparklesIcon,
+  CpuIcon,
   UsersIcon,
 } from "lucide-react"
 
@@ -38,6 +40,7 @@ import { downloadText } from "@/lib/exporters"
 import { openExternal } from "@/lib/runtime"
 import { navigate, useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
+import { AiPersonSection, AiSettings, TopicChips, useAi, type AiState } from "@/views/ai-panel"
 import { ActivityLine, Heatmap } from "@/views/emulator-extras"
 
 /* --------------------------------- Pomocnicze --------------------------------- */
@@ -92,7 +95,13 @@ function Counts({ p, className }: { p: PersonSummary; className?: string }) {
 
 type Sort = "last" | "most" | "name"
 
-function PeopleList({ people, selected, onSelect }: { people: PersonSummary[]; selected: string | null; onSelect: (k: string) => void }) {
+function PeopleList({ people, selected, onSelect, onAnalyze, aiDone }: {
+  people: PersonSummary[]
+  selected: string | null
+  onSelect: (k: string) => void
+  onAnalyze: (k: string) => void
+  aiDone: Record<string, unknown>
+}) {
   const now = useNow(true, 60000)
   const [q, setQ] = React.useState("")
   const [sort, setSort] = React.useState<Sort>("last")
@@ -130,7 +139,7 @@ function PeopleList({ people, selected, onSelect }: { people: PersonSummary[]; s
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto">
         {list.map((p) => (
-          <li key={p.key}>
+          <li key={p.key} className="group relative">
             <button
               onClick={() => onSelect(p.key)}
               className={cn(
@@ -149,9 +158,25 @@ function PeopleList({ people, selected, onSelect }: { people: PersonSummary[]; s
               </span>
               <span className="flex shrink-0 flex-col items-end gap-0.5">
                 {p.empty ? <span className="text-[11px] text-muted-foreground">brak aktywności</span> : <Counts p={p} />}
-                {!p.empty && <span className="text-[10px] text-muted-foreground">{ago(p.last, now)}</span>}
+                {!p.empty && (
+                  <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                    {aiDone[p.key] ? <SparklesIcon className="size-3 text-primary" aria-label="przeanalizowana" /> : null}
+                    {ago(p.last, now)}
+                  </span>
+                )}
               </span>
             </button>
+            {!p.empty && (
+              <Button
+                size="xs"
+                className="absolute top-1/2 right-2 hidden -translate-y-1/2 shadow group-hover:inline-flex"
+                onClick={() => onAnalyze(p.key)}
+                title="Analiza AI zebranego śladu: szacunek czasu i start"
+              >
+                <SparklesIcon data-icon="inline-start" />
+                Analizuj AI
+              </Button>
+            )}
           </li>
         ))}
         {!list.length && <li className="p-4 text-center text-xs text-muted-foreground">Brak pasujących kont.</li>}
@@ -181,7 +206,13 @@ function Section({ title, children, className }: { title: string; children: Reac
   )
 }
 
-function PersonCard({ p, reload }: { p: PersonSummary; reload: () => void }) {
+function PersonCard({ p, reload, ai, auto, onOpenSettings }: {
+  p: PersonSummary
+  reload: () => void
+  ai: AiState
+  auto: { key: string; n: number }
+  onOpenSettings: () => void
+}) {
   const now = useNow(true, 60000)
   const entry = useStore((s) => (p.username ? s.profiles[p.username] : undefined))
   const profile = entry?.data?.profile
@@ -266,6 +297,8 @@ function PersonCard({ p, reload }: { p: PersonSummary; reload: () => void }) {
             <Tile label="Pierwszy raz" value={<span className="text-base">{ago(p.first, now)}</span>} sub={fmtDT(p.first)} />
           </div>
 
+          <AiPersonSection key={p.key} p={p} ai={ai} autoEstimate={auto} onOpenSettings={onOpenSettings} />
+
           <div className="grid gap-4 xl:grid-cols-2">
             <Section title="Czyje rolki lubi najczęściej">
               <ul className="flex flex-col gap-1.5">
@@ -319,6 +352,12 @@ function PersonCard({ p, reload }: { p: PersonSummary; reload: () => void }) {
                       <li key={r.key} className="relative">
                         <span className="absolute top-1.5 -left-[17px] size-2 rounded-full bg-status-bad" />
                         <ActivityLine row={r} showPerson={false} onLinkSaved={reload} />
+                        {ai.results.analyses[r.reelKey] && (
+                          <div className="mt-0.5 flex flex-col gap-0.5 pl-[3.1rem] text-[11px]">
+                            <TopicChips a={ai.results.analyses[r.reelKey]} labels={ai.results.topics} />
+                            {ai.results.analyses[r.reelKey].summary && <span className="text-muted-foreground">{ai.results.analyses[r.reelKey].summary}</span>}
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -341,6 +380,13 @@ export function PeopleView() {
   const [withEmpty, setWithEmpty] = React.useState(false)
   const [selected, setSelected] = React.useState<string | null>(() => takePendingPerson())
   const [error, setError] = React.useState("")
+  const ai = useAi()
+  const [showAi, setShowAi] = React.useState(false)
+  const [auto, setAuto] = React.useState({ key: "", n: 0 })
+  const analyzePerson = (k: string) => {
+    setSelected(k)
+    setAuto((a) => ({ key: k, n: a.n + 1 }))
+  }
 
   const load = React.useCallback(async () => {
     try {
@@ -406,12 +452,24 @@ export function PeopleView() {
             <input type="checkbox" checked={withEmpty} onChange={(e) => setWithEmpty(e.target.checked)} />
             pokaż obserwowanych bez aktywności ({Object.keys(directory).length})
           </label>
+          <Button size="xs" variant={showAi ? "secondary" : "outline"} onClick={() => setShowAi((v) => !v)}>
+            <CpuIcon data-icon="inline-start" />
+            Silnik AI
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                ai.status?.tools.ollama.ok && ai.status.tools.ollama.model ? "bg-status-good" : ai.status ? "bg-status-warn" : "bg-muted-foreground"
+              )}
+            />
+            {ai.status?.job?.running && <span className="tnum">{ai.status.job.done}/{ai.status.job.total}</span>}
+          </Button>
           <Button size="icon-xs" variant="ghost" onClick={() => void load()} aria-label="Odśwież">
             <RefreshCwIcon />
           </Button>
         </div>
       </div>
       {error && <p className="text-xs text-status-bad">Silnik: {error}</p>}
+      {showAi && <AiSettings ai={ai} onClose={() => setShowAi(false)} />}
 
       {!people.length ? (
         <Empty className="border">
@@ -429,8 +487,10 @@ export function PeopleView() {
         </Empty>
       ) : (
         <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <PeopleList people={people} selected={active?.key ?? null} onSelect={setSelected} />
-          <div className="min-h-0 overflow-y-auto">{active && <PersonCard p={active} reload={() => void load()} />}</div>
+          <PeopleList people={people} selected={active?.key ?? null} onSelect={setSelected} onAnalyze={analyzePerson} aiDone={ai.results.profiles} />
+          <div className="min-h-0 overflow-y-auto">
+            {active && <PersonCard p={active} reload={() => void load()} ai={ai} auto={auto} onOpenSettings={() => setShowAi(true)} />}
+          </div>
         </div>
       )}
     </div>

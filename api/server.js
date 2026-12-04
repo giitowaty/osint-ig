@@ -27,6 +27,7 @@ const {
 const { parseReelRef, fetchReelLikers, fetchUserReels, fetchReelComments } = require("./reels");
 const android = require("./android");
 const emuSchedule = require("./emu-schedule");
+const reelAi = require("./reel-ai");
 const {
   buildPayload, buildPayloadTraced, normalizePosts, collectConnections, estimateAudience,
 } = require("./normalize");
@@ -263,7 +264,7 @@ const server = http.createServer(async (req, res) => {
   const t0 = Date.now();
   res.on("finish", () => {
     if (u.pathname.startsWith("/api/") && u.pathname !== "/api/img" && !u.pathname.startsWith("/api/extension/") &&
-      !/^\/api\/emu\/(status|screen|shot|results|schedule|directory|comments)$/.test(u.pathname)) {
+      !/^\/api\/(emu\/(status|screen|shot|results|schedule|directory|comments)|ai\/(status|results|frame|estimate))$/.test(u.pathname)) {
       log(`${req.method} ${u.pathname}${u.search.replace(/url=[^&]+/, "url=…")} → ${res.statusCode} ${Date.now() - t0}ms`);
     }
   });
@@ -534,6 +535,58 @@ const server = http.createServer(async (req, res) => {
       case "/api/emu/directory/clear":
         android.directory.clearPeople();
         return sendJson(req, res, 200, { ok: true, resolved: android.reresolveAll() });
+
+      /* ---- Analiza AI śladu osoby (api/reel-ai.js) ---- */
+      case "/api/ai/status": {
+        const tools = await reelAi.detect(u.searchParams.get("refresh") === "1");
+        return sendJson(req, res, 200, { ok: true, config: reelAi.getConfig(), tools, job: reelAi.status(), pull: reelAi.pullStatus(),
+          analyzed: Object.keys(reelAi.getAnalyses()).length });
+      }
+
+      case "/api/ai/config/save":
+        try {
+          return sendJson(req, res, 200, { ok: true, config: reelAi.configure(Object.fromEntries(u.searchParams.entries())) });
+        } catch (e) {
+          return sendJson(req, res, 400, { ok: false, error: { code: "BAD_REQUEST", message: e.message } });
+        }
+
+      case "/api/ai/estimate":
+        return sendJson(req, res, 200, { ok: true, estimate: await reelAi.estimate(String(u.searchParams.get("person") || ""), {
+          force: u.searchParams.get("force") === "1", withSession: !!readSession(req, false) }) });
+
+      case "/api/ai/start":
+        try {
+          const job = await reelAi.start({ person: String(u.searchParams.get("person") || ""), label: String(u.searchParams.get("label") || ""),
+            session: readSession(req, false), force: u.searchParams.get("force") === "1" });
+          log(`Analiza AI: start dla ${job.label} (${job.total} rolek).`);
+          return sendJson(req, res, 200, { ok: true, job });
+        } catch (e) {
+          return sendJson(req, res, 409, { ok: false, error: { code: "BUSY", message: e.message } });
+        }
+
+      case "/api/ai/stop":
+        return sendJson(req, res, 200, { ok: true, job: reelAi.stop() });
+
+      case "/api/ai/results":
+        return sendJson(req, res, 200, { ok: true, analyses: reelAi.getAnalyses(), profiles: reelAi.getProfiles(), topics: require("./reel-topics").TOPICS.map((t) => ({ id: t.id, label: t.label })) });
+
+      case "/api/ai/forget":
+        reelAi.forget(String(u.searchParams.get("reelKey") || ""));
+        return sendJson(req, res, 200, { ok: true });
+
+      case "/api/ai/pull":
+        try {
+          return sendJson(req, res, 200, { ok: true, pull: reelAi.pullModel(String(u.searchParams.get("kind") || ""), String(u.searchParams.get("name") || "")) });
+        } catch (e) {
+          return sendJson(req, res, 400, { ok: false, error: { code: "BAD_REQUEST", message: e.message } });
+        }
+
+      case "/api/ai/frame": {
+        const f = reelAi.framePath(u.searchParams.get("reelKey"), u.searchParams.get("name"));
+        if (!f || !fs.existsSync(f)) { res.writeHead(404, corsHeaders(req)); return res.end(); }
+        res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "max-age=3600", "Cross-Origin-Resource-Policy": "cross-origin", ...corsHeaders(req) });
+        return res.end(fs.readFileSync(f));
+      }
 
       case "/api/emu/shot":
       case "/api/emu/screen": {

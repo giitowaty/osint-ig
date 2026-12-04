@@ -163,6 +163,8 @@ async function tick() {
   const c = state.config;
   if (!c.enabled || busy || !state.nextAt) return;
   if (Date.now() < Date.parse(state.nextAt)) return;
+  // Trwa analiza AI — przeglądanie poczeka, żeby nie dusić komputera.
+  if (require("./reel-ai").busy()) return;
   if (!inWindow(c)) {
     // Poza godzinami: sprawdzimy ponownie za kwadrans, bez nadrabiania zaległych uruchomień.
     state.nextAt = new Date(Date.now() + 15 * 60000).toISOString();
