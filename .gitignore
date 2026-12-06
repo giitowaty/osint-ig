@@ -14,3 +14,4 @@ release/
 # wideo-prezentacja (generowana: bash scripts/demo-video/render.sh)
 demo-prezentacja.mp4
 scripts/demo-video/raw/
+raporty-przyklad/

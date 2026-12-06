@@ -82,7 +82,14 @@ export function ReelGroupsBox({
         <LayersIcon className="size-3.5 text-primary" />
         <h4 className="font-semibold">Grupy podobnych rolek</h4>
         <span className="text-muted-foreground">
-          {data.groups.length} grup z {data.total} rolek
+          {data.groups.length}{" "}
+          {data.groups.length === 1
+            ? "grupa"
+            : [2, 3, 4].includes(data.groups.length % 10) &&
+                ![12, 13, 14].includes(data.groups.length % 100)
+              ? "grupy"
+              : "grup"}{" "}
+          z {data.total} rolek
           {data.ungrouped > 0 && <> · {data.ungrouped} bez pary</>} ·{" "}
           {data.method === "embeddings"
             ? `po znaczeniu (${data.model})`

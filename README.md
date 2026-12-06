@@ -47,6 +47,14 @@ udostępnienia, rolki, autorzy, pierwsza/ostatnia aktywność), **czyje rolki lu
 dzień × godzina, **wszystkie komentarze** (treść, godzina, link do rolki) i pełna historia; przyciski: profil IG,
 analiza profilu w OSINT-IG, CSV tej osoby. Kliknięcie nicku w zakładce Emulator otwiera jego kartę.
 
+## Raport osoby (w *Bazie znajomych*)
+
+Przycisk **Raport** w karcie osoby tworzy jeden samodzielny plik HTML (działa offline, klatki są w środku) albo otwiera
+wydruk, z którego zapiszesz **PDF**. W raporcie: notatka analityka (opcjonalna), liczby i zakres dat, najczęstsze pory,
+analiza AI (podsumowanie, zainteresowania, tematy z „lift”, tagi, marki i miejsca), grupy podobnych rolek, czyje rolki
+najczęściej, mapa dzień × godzina, wszystkie komentarze, pełna historia z miniaturami i linkami oraz źródła i ograniczenia
+danych. Treść z Instagrama jest w raporcie zabezpieczona (bez wykonywalnego HTML-a ani linków innych niż http/https).
+
 ## Wyszukiwarka komentarzy (w *Bazie znajomych*)
 
 **Szukaj w komentarzach** przeszukuje wszystkie zebrane komentarze znajomych (opcjonalnie też opisy, transkrypcje i streszczenia

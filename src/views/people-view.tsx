@@ -7,6 +7,7 @@ import {
   ExternalLinkIcon,
   HeartIcon,
   LayersIcon,
+  PrinterIcon,
   MessageCircleIcon,
   MonitorSmartphoneIcon,
   RefreshCwIcon,
@@ -55,6 +56,7 @@ import {
   type AiState,
 } from "@/views/ai-panel"
 import { CommentSearch } from "@/views/comment-search"
+import { PersonReport } from "@/views/person-report"
 import { ReelGroupsBox } from "@/views/reel-groups"
 import { ActivityLine, Heatmap } from "@/views/emulator-extras"
 
@@ -365,6 +367,7 @@ function PersonCard({
   onOpenSettings: () => void
 }) {
   const now = useNow(true, 60000)
+  const [showReport, setShowReport] = React.useState(false)
   const entry = useStore((s) =>
     p.username ? s.profiles[p.username] : undefined
   )
@@ -467,8 +470,27 @@ function PersonCard({
               CSV
             </Button>
           )}
+          {!p.empty && (
+            <Button
+              size="xs"
+              variant={showReport ? "secondary" : "outline"}
+              onClick={() => setShowReport((v) => !v)}
+            >
+              <PrinterIcon data-icon="inline-start" />
+              Raport
+            </Button>
+          )}
         </div>
       </header>
+      {showReport && (
+        <PersonReport
+          key={p.key}
+          p={p}
+          ai={ai.results}
+          profile={profile ?? null}
+          onClose={() => setShowReport(false)}
+        />
+      )}
 
       {p.empty ? (
         <Section title="Aktywność">
