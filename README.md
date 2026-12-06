@@ -47,6 +47,22 @@ udostępnienia, rolki, autorzy, pierwsza/ostatnia aktywność), **czyje rolki lu
 dzień × godzina, **wszystkie komentarze** (treść, godzina, link do rolki) i pełna historia; przyciski: profil IG,
 analiza profilu w OSINT-IG, CSV tej osoby. Kliknięcie nicku w zakładce Emulator otwiera jego kartę.
 
+## Zmiany obserwujących (zakładka *Sieć → Zmiany obserwujących*, `#/watch`)
+
+Ile osób **przybyło i ubyło** od ostatniego sprawdzenia profilu — i kto to jest (nick, imię i nazwisko, link, przycisk
+analizy). Wpisz konto, wybierz obserwujących i/lub obserwowanych oraz limit (300 / 1000 / 2000) i kliknij
+**Sprawdź i zapisz raport** (potrzebna sesja IG).
+
+- **Bez bazy danych**: każde sprawdzenie zapisuje raport w `~/.osint-ig/raporty/<konto>/` — `obserwujacy-<konto>-<data>.pdf`
+  do czytania i `.html` (ten sam raport z zaszytą listą kont). Następne sprawdzenie czyta najnowszy raport i liczy różnicę.
+  Raporty można kopiować, archiwizować i usuwać jak zwykłe pliki; w zakładce da się też porównać **dowolne dwa** raporty.
+- PDF tworzy zainstalowana przeglądarka (Edge na Windows, Chrome/Chromium/Brave; inną wskażesz w `OSINT_BROWSER`).
+  Bez niej powstaje tylko raport HTML (można go wydrukować do PDF).
+- Instagram podaje listy od najnowszych: przy limicie **nowe osoby są pewne**, a „ubyło” liczone jest tylko w porównanym
+  zakresie (oznaczone gwiazdką). Raport pokazuje też zmianę licznika na profilu i oznacza konta obserwujące się nawzajem.
+- Endpointy: `/api/watch/check?username=&lists=followers,following&limit=` (sesja w `x-ig-cookies`), `/api/watch/reports[?username=]`,
+  `/api/watch/compare?a=&b=`, `/api/watch/file?name=`, `/api/watch/delete?name=`.
+
 ## Raport osoby (w *Bazie znajomych*)
 
 Przycisk **Raport** w karcie osoby tworzy jeden samodzielny plik HTML (działa offline, klatki są w środku) albo otwiera

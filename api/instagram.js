@@ -378,8 +378,8 @@ function usersFromResponse(j) {
  * Pobiera listę obserwujących/obserwowanych (paginacja z opóźnieniami). Każda
  * strona to osobny krok widoczny na żywo.
  */
-async function fetchFriendList(trace, username, type, session, limit) {
-  const user = await fetchProfileUser(trace, username, session);
+async function fetchFriendList(trace, username, type, session, limit, knownUser) {
+  const user = knownUser || await fetchProfileUser(trace, username, session);
   const id = user.id;
   if (!id) throw new ApiError("IG_BAD_RESPONSE", { stage: "fetch", message: "Nie udało się ustalić ID konta." });
   if (user.is_private && !user.followed_by_viewer) {

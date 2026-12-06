@@ -29,6 +29,7 @@ const android = require("./android");
 const emuSchedule = require("./emu-schedule");
 const reelAi = require("./reel-ai");
 const store = require("./db");
+const watch = require("./watch");
 const {
   buildPayload, buildPayloadTraced, normalizePosts, collectConnections, estimateAudience,
 } = require("./normalize");
@@ -265,7 +266,7 @@ const server = http.createServer(async (req, res) => {
   const t0 = Date.now();
   res.on("finish", () => {
     if (u.pathname.startsWith("/api/") && u.pathname !== "/api/img" && !u.pathname.startsWith("/api/extension/") &&
-      !/^\/api\/(emu\/(status|screen|shot|results|schedule|directory|comments)|ai\/(status|results|frame|estimate|groups|similar)|db\/info)$/.test(u.pathname)) {
+      !/^\/api\/(emu\/(status|screen|shot|results|schedule|directory|comments)|ai\/(status|results|frame|estimate|groups|similar)|db\/info|watch\/reports)$/.test(u.pathname)) {
       log(`${req.method} ${u.pathname}${u.search.replace(/url=[^&]+/, "url=…")} → ${res.statusCode} ${Date.now() - t0}ms`);
     }
   });
@@ -618,6 +619,54 @@ const server = http.createServer(async (req, res) => {
 
       case "/api/ai/similar":
         return sendJson(req, res, 200, { ok: true, ...(await reelAi.similarReels(String(u.searchParams.get("reelKey") || ""))) });
+
+      /* ---- Zmiany obserwujących (api/watch.js): raporty PDF/HTML zamiast bazy ---- */
+      case "/api/watch/check": {
+        const username = parseUsername(u.searchParams.get("username"));
+        const limit = Math.min(2000, Math.max(50, parseInt(u.searchParams.get("limit"), 10) || 1000));
+        const lists = String(u.searchParams.get("lists") || "followers,following").split(",");
+        const session = readSession(req, true);
+        return runJob(req, res, u, `zmiany obserwujących @${username}`, async (trace) => {
+          const r = await watch.check({
+            username, lists, limit, sessionAccount: u.searchParams.get("account") || "",
+            fetchUser: () => fetchProfileUser(trace, username, session),
+            fetchList: (type, lim, user) => fetchFriendList(trace, username, type, session, lim, user),
+            log: (m) => trace.log("info", m),
+          });
+          if (r.report.pdfError) trace.log("warn", r.report.pdfError);
+          return { ok: true, ...r };
+        });
+      }
+
+      case "/api/watch/reports":
+        return sendJson(req, res, 200, { ok: true, dir: watch.REPORTS_DIR, watched: watch.watched(),
+          reports: u.searchParams.get("username") ? watch.listReports(u.searchParams.get("username")) : [] });
+
+      case "/api/watch/compare":
+        try {
+          return sendJson(req, res, 200, { ok: true, ...watch.compare(u.searchParams.get("a"), u.searchParams.get("b")) });
+        } catch (e) {
+          return sendJson(req, res, 400, { ok: false, error: { code: "BAD_REQUEST", message: e.message } });
+        }
+
+      case "/api/watch/delete":
+        try {
+          watch.deleteReport(u.searchParams.get("name"));
+          return sendJson(req, res, 200, { ok: true });
+        } catch (e) {
+          return sendJson(req, res, 400, { ok: false, error: { code: "BAD_REQUEST", message: e.message } });
+        }
+
+      case "/api/watch/file": {
+        const f = watch.reportPath(u.searchParams.get("name"));
+        if (!f) { res.writeHead(404, corsHeaders(req)); return res.end(); }
+        const isPdf = f.endsWith(".pdf");
+        res.writeHead(200, { "Content-Type": isPdf ? "application/pdf" : "text/html; charset=utf-8",
+          "Content-Disposition": `${u.searchParams.get("download") === "1" ? "attachment" : "inline"}; filename="${path.basename(f)}"`,
+          // Raport otwierany w przeglądarce: bez skryptów (dane JSON w środku nie są wykonywane).
+          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:", ...corsHeaders(req) });
+        return fs.createReadStream(f).pipe(res);
+      }
 
       /* ---- Magazyn danych (api/db.js): SQLite albo JSON ---- */
       case "/api/db/info":
