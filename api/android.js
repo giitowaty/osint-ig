@@ -433,8 +433,11 @@ async function openFriendsReels(serial, log) {
 
 /* ---------------------------------- Wyniki ---------------------------------- */
 
+// Wyniki i komentarze: baza SQLite (api/db.js), na starszym Node — pliki JSON jak dawniej.
+const store = require("./db");
 let items = [];
-try { items = JSON.parse(fs.readFileSync(RESULTS, "utf8")); if (!Array.isArray(items)) items = []; } catch { items = []; }
+const itemsDb = store.collection("emu_items", { file: RESULTS, shape: "array", keyOf: (i) => i.id, setKey: (i, k) => { i.id = k; }, snapshot: () => items });
+items = itemsDb.load();
 
 let meta = { lastRunEndedAt: null };
 try { meta = { ...meta, ...JSON.parse(fs.readFileSync(META, "utf8")) }; } catch { /* brak */ }
@@ -444,12 +447,13 @@ function saveMeta() {
 
 /** Komentarze znajomych per rolka: { [reelKey]: [{ username, text, at, approx, source, firstSeenAt }] }. */
 let comments = {};
-try { comments = JSON.parse(fs.readFileSync(COMMENTS, "utf8")) || {}; } catch { comments = {}; }
-function saveComments() {
+const commentsDb = store.collection("emu_comments", { file: COMMENTS, shape: "map", snapshot: () => comments });
+comments = commentsDb.load();
+/** Zapis komentarzy: jednej rolki (reelKey) albo wszystkich. */
+function saveComments(reelKey) {
   try {
-    fs.mkdirSync(EMU_DIR, { recursive: true });
-    fs.writeFileSync(COMMENTS + ".tmp", JSON.stringify(comments));
-    fs.renameSync(COMMENTS + ".tmp", COMMENTS);
+    if (reelKey) commentsDb.put(reelKey, comments[reelKey]);
+    else commentsDb.replace(comments);
   } catch (e) { pushLog(`Nie zapisano komentarzy: ${e.message}`, "warn"); }
 }
 
@@ -469,7 +473,7 @@ function addComments(reelKey, list, source) {
     cur.push({ username: c.username, text: c.text, at: c.at || null, approx: !!c.approx, source, firstSeenAt: new Date().toISOString() });
     added++;
   }
-  saveComments();
+  saveComments(reelKey);
   return added;
 }
 
@@ -496,11 +500,11 @@ function reresolveAll() {
   return items.filter((i) => i.username).length;
 }
 
-function saveItems() {
+/** Zapis wyników: podanych wpisów (przyrostowo) albo wszystkich. */
+function saveItems(changed) {
   try {
-    fs.mkdirSync(EMU_DIR, { recursive: true });
-    fs.writeFileSync(RESULTS + ".tmp", JSON.stringify(items, null, 1));
-    fs.renameSync(RESULTS + ".tmp", RESULTS);
+    if (changed) itemsDb.put(changed.map((i) => [i.id, i]));
+    else itemsDb.replace(items);
   } catch (e) { pushLog(`Nie zapisano wyników na dysk: ${e.message}`, "warn"); }
 }
 
@@ -520,8 +524,9 @@ function clearItems() {
 function setLink(reelKey, link) {
   if (!REEL_LINK.test(link || "")) throw new Error("To nie jest link do rolki.");
   let n = 0;
-  for (const it of items) if (it.reelKey === reelKey) { it.link = link; it.linkSource = "ręcznie/uzupełniony"; n++; }
-  if (n) saveItems();
+  const changed = [];
+  for (const it of items) if (it.reelKey === reelKey) { it.link = link; it.linkSource = "ręcznie/uzupełniony"; n++; changed.push(it); }
+  if (n) saveItems(changed);
   return n;
 }
 
@@ -614,16 +619,18 @@ function start(opts) {
               fs.writeFileSync(path.join(SHOTS, `${id}.png`), png);
             } catch (e) { pushLog(`Zrzut ekranu: ${e.message}`, "warn"); }
             const at = new Date().toISOString();
+            const changed = [];
             for (const s of screen.social) {
               const dup = items.find((x) => x.reelKey === reelKey && x.actor === s.actor && x.action === s.action);
-              if (dup) { dup.lastSeenAt = at; dup.sightings = (dup.sightings || 1) + 1; if (link && !dup.link) dup.link = link; continue; }
+              if (dup) { dup.lastSeenAt = at; dup.sightings = (dup.sightings || 1) + 1; if (link && !dup.link) dup.link = link; changed.push(dup); continue; }
               items.push(applyResolution({ id: `${reelKey}-${Date.now().toString(36)}-${items.length}`, reelKey, shot: id, seenAt: at, lastSeenAt: at,
                 likedAfter, sightings: 1, device: serial,
                 actor: s.actor, isUsername: s.isUsername, action: s.action, others: s.others, sourceText: s.sourceText,
                 owner: screen.owner, caption: screen.caption, link, linkSource: link ? "kopiuj link" : "" }));
+              changed.push(items[items.length - 1]);
               run.found++;
             }
-            saveItems();
+            saveItems(changed);
             if (screenComments.length) {
               addComments(reelKey, screenComments, "ekran");
               run.comments = (run.comments || 0) + screenComments.length;

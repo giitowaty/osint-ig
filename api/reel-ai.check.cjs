@@ -192,3 +192,96 @@ test("instructions: editable guide, guard always last, custom topics validated, 
   ai.applyPreset("domyslny");
   assert.equal(ai.getConfig().guide, "");
 });
+
+test("OCR (tesseract), brands/places/objects, content vectors and groups of similar reels", async () => {
+  const runs = [];
+  ai.setRunner(async (file, args) => {
+    runs.push([file, ...args].join(" "));
+    if (file === "nvidia-smi" || file === "powershell") throw Object.assign(new Error("x"), { code: "ENOENT" });
+    if (file === "ffmpeg" && args[0] === "-version") return "ffmpeg version 7.0";
+    if (file === "tesseract" && args[0] === "--version") return "tesseract 5.3.4";
+    if (file === "tesseract" && args[0] === "--list-langs") return "List of available languages (3):\neng\nosd\npol\n";
+    if (file === "tesseract") return "RYSY 2499 m\n|||\nPolub\n12,5 tys.\nRYSY 2499 m\n";
+    if (file === "ffmpeg") { fs.writeFileSync(args[args.length - 1], "jpg"); return ""; }
+    throw Object.assign(new Error("nie znaleziono"), { code: "ENOENT" });
+  });
+  const chats = [];
+  const embeds = [];
+  const original = global.fetch;
+  global.fetch = async (url, o = {}) => {
+    url = String(url);
+    if (url.endsWith("/api/tags")) return json({ models: [{ name: "gemma3:4b", size: 3.3e9 }, { name: "nomic-embed-text:latest", size: 2.7e8 }] });
+    if (url.endsWith("/api/show")) return json({ capabilities: ["completion", "vision"] });
+    if (url.endsWith("/api/embed")) {
+      const body = JSON.parse(o.body);
+      embeds.push(body);
+      return json({ embeddings: body.input.map((t) => (/Rysy|ramen/.test(t) ? [1, 0.1, 0] : [0, 0, 1])) });
+    }
+    if (url.endsWith("/api/chat")) {
+      const body = JSON.parse(o.body);
+      chats.push(body);
+      if (body.format.properties.topics) {
+        const text = body.messages[1].content;
+        return json({ message: { content: JSON.stringify(/Tatrach/.test(text)
+          ? { topics: ["podroze"], tags: ["Rysy"], kind: "vlog", summary: "Wejście na Rysy.", brands: ["The North Face"], places: ["Rysy"], objects: ["plecak", "szczyt"], confidence: 0.9 }
+          : { topics: ["jedzenie"], tags: ["ramen"], kind: "poradnik", summary: "Przepis na ramen.", objects: ["miska"], onScreenText: "RAMEN W 15 MINUT", confidence: 0.7 }) } });
+      }
+      return json({ message: { content: JSON.stringify({ summary: "Lubi góry.", interests: [], formats: [] }) } });
+    }
+    if (url.includes("/api/v1/media/")) {
+      return json({ items: [{ pk: "1", code: "C9xYz_AbCdE", user: { username: "gory.pl" }, caption: { text: "Weekend w Tatrach" }, video_duration: 20,
+        video_versions: [{ url: "https://cdn.example/v480.mp4", width: 480 }], location: { name: "Tatrzański Park Narodowy" } }] });
+    }
+    if (url.startsWith("https://cdn.example/")) return new Response(Buffer.from("mp4"));
+    throw new Error("unexpected " + url);
+  };
+  try {
+    ai.configure({ model: "", ocr: "1", transcribe: "0" });
+    const d = await ai.detect(true);
+    assert.equal(d.tesseract.ok, true);
+    assert.equal(d.tesseract.langs, "pol+eng");
+    assert.equal(d.ollama.embedModel, "nomic-embed-text:latest");
+    const est = await ai.estimate("ala_k", { force: true, withSession: true });
+    assert.equal(est.counts.ocr, 1); // tylko rolka z linkiem (klatki); zrzut ekranu bez OCR
+
+    await ai.start({ person: "ala_k", label: "@ala_k", session, force: true });
+    await ai.waitIdle();
+    assert.equal(ai.status().failed, 0);
+
+    const a1 = ai.getAnalyses()[R1];
+    // OCR: wiersze z klatek bez interfejsu IG, liczników i powtórzeń.
+    assert.equal(a1.ocr, "RYSY 2499 m");
+    assert.equal(a1.sources.ocr, true);
+    assert.ok(runs.some((r) => /^tesseract .*frame-1\.jpg stdout -l pol\+eng --psm 11$/.test(r)));
+    const reelChat = chats.find((c) => /Tatrach/.test(c.messages[1].content));
+    assert.match(reelChat.messages[1].content, /Tekst odczytany z klatek \(OCR[^)]*\): RYSY 2499 m/);
+    // Lokalizacja autora jest pierwszym miejscem; marki i obiekty z modelu.
+    assert.deepEqual(a1.places, ["Tatrzański Park Narodowy", "Rysy"]);
+    assert.deepEqual(a1.brands, ["The North Face"]);
+    assert.deepEqual(a1.objects, ["plecak", "szczyt"]);
+
+    // Zrzut ekranu (R2) nie idzie do OCR — napisy odczytał model z obrazem.
+    const a2 = ai.getAnalyses()[R2];
+    assert.equal(a2.ocr, "RAMEN W 15 MINUT");
+    assert.ok(!runs.some((r) => r.startsWith("tesseract") && r.includes(`${R2}.png`)));
+
+    // Wektory policzone przy analizie; grupy po znaczeniu (embeddingi).
+    assert.equal(embeds.length, 2);
+    assert.match(embeds[0].input[0], /Wejście na Rysy/);
+    const g = await ai.reelGroups("ala_k");
+    assert.equal(g.method, "embeddings");
+    assert.equal(g.groups.length, 1);
+    assert.deepEqual([...g.groups[0].reels].sort(), [R1, R2]);
+    const sim = await ai.similarReels(R1);
+    assert.equal(sim.items[0].reelKey, R2);
+
+    // Profil osoby: marki i miejsca z wagą aktywności.
+    const p = ai.getProfiles()["ala_k"];
+    assert.equal(p.brands[0].label, "The North Face");
+    assert.ok(p.places.some((x) => x.label === "Rysy"));
+  } finally { global.fetch = original; resetCooldown(); ai.configure({ ocr: "1", transcribe: "1" }); }
+});
+
+test("OCR cleanup drops Instagram UI, counters and garbage", () => {
+  assert.equal(ai.cleanOcr(["Obserwuj\n1,2 tys.\n@@##!!\nPrzepis na pierogi", "przepis na pierogi\nSKŁADNIKI: mąka, woda"]), "Przepis na pierogi\nSKŁADNIKI: mąka, woda");
+});

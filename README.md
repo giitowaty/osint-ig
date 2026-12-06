@@ -61,13 +61,24 @@ Po zatrzymaniu przeglądania najedź na osobę na liście → **Analizuj AI**. P
 1. pobiera dane rolki przez sesję IG (pełny opis, muzyka, lokalizacja, opis obrazu od IG, data publikacji) — tylko rolki z linkiem,
 2. pobiera wideo w najniższej jakości i wycina `ffmpeg`-iem kilka klatek (domyślnie 4) oraz dźwięk,
 3. robi **transkrypcję mowy** (whisper.cpp / openai-whisper, lokalnie),
-4. lokalny model w **Ollama** (obraz + tekst) zwraca tematy z ustalonej listy, tagi, rodzaj rolki, streszczenie i pewność,
-5. na końcu model pisze krótkie podsumowanie zainteresowań osoby.
+4. czyta **napisy z klatek** (OCR: `tesseract` z polskim; bez niego tekst z klatek przepisuje model z obrazem),
+5. lokalny model w **Ollama** (obraz + tekst) zwraca tematy z ustalonej listy, tagi, rodzaj rolki, streszczenie, **marki i logo**,
+   **miejsca** (lokalizacja autora zawsze jako pierwsza), główne **obiekty** na klatkach i pewność,
+6. liczy **wektor treści** modelem embeddingów (`nomic-embed-text` w Ollama) — do grupowania podobnych rolek,
+7. na końcu model pisze krótkie podsumowanie zainteresowań osoby.
 
 W karcie osoby: podsumowanie, rozkład tematów (komentarz waży 2×, polubienie 1×) z oznaczeniem tematów, które pojawiają się
-u niej częściej niż średnio w bazie (np. „2.4×”), najczęstsze tagi i lista przeanalizowanych rolek z klatkami i transkrypcją.
+u niej częściej niż średnio w bazie (np. „2.4×”), najczęstsze tagi, **marki i miejsca** (ważone aktywnością), **grupy podobnych
+rolek** i lista przeanalizowanych rolek z klatkami, tekstem z klatek i transkrypcją.
 
-- **Instalacja jednym poleceniem** (Ollama, ffmpeg, whisper.cpp, model mowy i model AI dobrany do komputera, ścieżki zapisane w ustawieniach):
+**Grupy podobnych rolek** (w karcie osoby i przyciskiem *Grupy rolek* dla całej bazy): rolki o tym samym — miejscu, marce,
+rodzaju treści — są łączone w grupy (aglomeracyjnie, średnie połączenie). Z modelem embeddingów grupuje po znaczeniu (rolki
+o tym samym, nawet opisane innymi słowami); bez niego po tagach, markach, miejscach, obiektach i słowach (TF-IDF). Wektory
+dla rolek przeanalizowanych wcześniej dolicza się same przy pierwszym otwarciu grup. W widoku całej bazy przy każdej grupie
+widać, którzy znajomi mieli z nią kontakt. Grupy opisują treść, nie ludzi.
+
+- **Instalacja jednym poleceniem** (Ollama, ffmpeg, whisper.cpp, model mowy, model AI dobrany do komputera, Tesseract z polskim
+  i `nomic-embed-text`; ścieżki zapisane w ustawieniach):
   Windows: `powershell -ExecutionPolicy Bypass -File scripts\install-ai.ps1`, macOS/Linux: `bash scripts/install-ai.sh`. Potem uruchom OSINT-IG ponownie.
 - **Lekko**: nic nie jest wymagane. Bez Ollamy działa klasyfikator słów kluczowych, bez ffmpeg — miniatura/zrzut, bez whispera — bez mowy.
   Przycisk **Silnik AI** pokazuje sprzęt, dobiera model (`gemma3:4b` na zwykłym komputerze, `qwen2.5vl:7b` przy karcie z ≥8 GB,
@@ -77,12 +88,28 @@ u niej częściej niż średnio w bazie (np. „2.4×”), najczęstsze tagi i l
   *Domyślny*, *Szybki (słabszy komputer)*, *Szczegółowy*, *Marki i produkty*, *Miejsca i podróże*; własne presety można zapisać,
   nadpisać, usunąć oraz wyeksportować/zaimportować jako plik JSON. Stałe (nieedytowalne) są: rola i format JSON oraz zasady
   nadrzędne doklejane zawsze na końcu. Podgląd pokazuje dokładnie to, co dostaje model.
-- Każda rolka jest analizowana raz (pamięć w `~/.osint-ig/ai/analyses.json`); wideo i audio są kasowane po analizie, zostają małe klatki JPG.
+- Każda rolka jest analizowana raz (pamięć w bazie `~/.osint-ig/osint.db`); wideo i audio są kasowane po analizie, zostają małe klatki JPG.
 - Szacunek czasu uczy się z pomiarów na tym komputerze (`timings.json`). Analiza nie startuje, gdy emulator przewija rolki, a harmonogram czeka, aż analiza się skończy.
 - Lista tematów opisuje treść rolek; model ma zakaz wnioskowania o cechach wrażliwych osób (poglądy, religia, zdrowie, orientacja, pochodzenie).
   Zakładka Znajomi to próbka polubień — profil jest wskazówką, nie pełnym obrazem.
 - Endpointy: `/api/ai/status`, `/api/ai/config/save`, `/api/ai/estimate?person=`, `/api/ai/start?person=&label=` (sesja opcjonalnie w `x-ig-cookies`),
-  `/api/ai/stop`, `/api/ai/results`, `/api/ai/prompts`, `/api/ai/presets`, `/api/ai/preset/apply|save|delete`, `/api/ai/pull?kind=ollama|whisper&name=`, `/api/ai/frame`, `/api/ai/forget`.
+  `/api/ai/stop`, `/api/ai/results`, `/api/ai/prompts`, `/api/ai/presets`, `/api/ai/preset/apply|save|delete`, `/api/ai/pull?kind=ollama|whisper&name=`, `/api/ai/frame`, `/api/ai/forget`,
+  `/api/ai/groups?person=` (pusty = cała baza), `/api/ai/similar?reelKey=`.
+
+## Baza danych (SQLite)
+
+Wyniki emulatora, komentarze, analizy AI, profile i wektory są w jednej bazie **SQLite** `~/.osint-ig/osint.db` — przez wbudowany
+w Node moduł `node:sqlite` (Node ≥ 22.13), bez żadnych zależności. Zapis jest przyrostowy (jedna rolka, jeden wpis), więc baza
+z dziesiątkami tysięcy wpisów nie jest przepisywana przy każdej zmianie.
+
+- Przy pierwszym uruchomieniu stare pliki (`emulator/results.json`, `comments.json`, `ai/analyses.json`, `profiles.json`) są
+  importowane, a potem przemianowane na `*.json.zaimportowano` (zostają jako kopia).
+- Na starszym Node (albo z `OSINT_STORAGE=json`) program działa jak dawniej — na plikach JSON.
+- **Kopie zapasowe**: automatycznie raz na dobę do `~/.osint-ig/kopie/` (zostaje 10 najnowszych) i przyciskiem w *Narzędzia → Baza danych*;
+  tam też eksport wszystkiego do JSON i pobieranie kopii. Przywracanie: zamknij program, usuń `osint.db-wal` i `osint.db-shm`,
+  podmień `osint.db` na kopię.
+- Ustawienia (AI, harmonogram, słownik imion) zostają w małych plikach JSON.
+- Endpointy: `/api/db/info`, `/api/db/backup`, `/api/db/export`, `/api/db/backup/file?name=`.
 
 ## Wideo-prezentacja
 

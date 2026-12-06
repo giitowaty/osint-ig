@@ -4,8 +4,10 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\install-ai.ps1
 #
 # Instaluje: Ollama (silnik modeli AI), ffmpeg (klatki i dzwiek), whisper.cpp
-# (transkrypcja mowy) + model mowy ggml-base.bin, oraz model AI dobrany do
-# tego komputera. Na koncu zapisuje sciezki w ~/.osint-ig/ai/config.json.
+# (transkrypcja mowy) + model mowy ggml-base.bin, model AI dobrany do
+# tego komputera, Tesseract (napisy z klatek, z jezykiem polskim) i model
+# embeddingow nomic-embed-text (grupy podobnych rolek).
+# Na koncu zapisuje sciezki w ~/.osint-ig/ai/config.json.
 # Skrypt mozna uruchomic ponownie — pomija to, co juz jest.
 
 $ErrorActionPreference = "Stop"
@@ -22,13 +24,13 @@ if (-not (Has "winget")) {
   exit 1
 }
 
-Step "1/4 Ollama (silnik modeli AI)"
+Step "1/6 Ollama (silnik modeli AI)"
 if (Has "ollama") { "Ollama juz jest." } else {
   winget install -e --id Ollama.Ollama --accept-source-agreements --accept-package-agreements
   RefreshPath
 }
 
-Step "2/4 ffmpeg (klatki i dzwiek z wideo)"
+Step "2/6 ffmpeg (klatki i dzwiek z wideo)"
 if (Has "ffmpeg") { "ffmpeg juz jest." } else {
   winget install -e --id Gyan.FFmpeg --accept-source-agreements --accept-package-agreements
   RefreshPath
@@ -39,7 +41,7 @@ if (-not $ffmpeg) {
   $ffmpeg = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
 }
 
-Step "3/4 whisper.cpp + model mowy"
+Step "3/6 whisper.cpp + model mowy"
 $wdir = Join-Path $ai "whisper"
 $wexe = Get-ChildItem $wdir -Recurse -Filter whisper-cli.exe -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $wexe) {
@@ -60,7 +62,7 @@ if (-not (Test-Path $wmodel)) {
   Move-Item -Force "$wmodel.part" $wmodel
 } else { "Model mowy juz jest." }
 
-Step "4/4 Model AI (dobrany do komputera)"
+Step "4/6 Model AI (dobrany do komputera)"
 $ramGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
 $vramGB = 0
 if (Has "nvidia-smi") {
@@ -76,6 +78,28 @@ try { Invoke-RestMethod "http://127.0.0.1:11434/api/tags" -TimeoutSec 3 | Out-Nu
 }
 ollama pull $model
 
+Step "5/6 Model embeddingow (grupy podobnych rolek, ~0,3 GB)"
+ollama pull nomic-embed-text
+
+Step "6/6 Tesseract (napisy z klatek)"
+$tess = (Get-Command tesseract -ErrorAction SilentlyContinue).Source
+if (-not $tess -and (Test-Path "$env:ProgramFiles\Tesseract-OCR\tesseract.exe")) { $tess = "$env:ProgramFiles\Tesseract-OCR\tesseract.exe" }
+if (-not $tess) {
+  winget install -e --id UB-Mannheim.TesseractOCR --accept-source-agreements --accept-package-agreements
+  if (Test-Path "$env:ProgramFiles\Tesseract-OCR\tesseract.exe") { $tess = "$env:ProgramFiles\Tesseract-OCR\tesseract.exe" }
+} else { "Tesseract juz jest." }
+if ($tess) {
+  $tessdata = Join-Path (Split-Path $tess) "tessdata"
+  if (-not (Test-Path (Join-Path $tessdata "pol.traineddata"))) {
+    try {
+      Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/main/pol.traineddata" -OutFile (Join-Path $tessdata "pol.traineddata")
+      "Dodano jezyk polski."
+    } catch {
+      Write-Host "Nie moge zapisac w $tessdata (potrzebne uprawnienia administratora). Pobierz pol.traineddata z https://github.com/tesseract-ocr/tessdata_fast i wrzuc do tego folderu — bez tego OCR czyta tylko po angielsku." -ForegroundColor Yellow
+    }
+  }
+}
+
 # Zapis sciezek dla OSINT-IG (laczy z istniejacymi ustawieniami).
 $cfgPath = Join-Path $ai "config.json"
 $cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
@@ -83,6 +107,7 @@ $cfg | Add-Member -Force -NotePropertyName model -NotePropertyValue $model
 if ($wexe) { $cfg | Add-Member -Force -NotePropertyName whisperCmd -NotePropertyValue $wexe.FullName }
 $cfg | Add-Member -Force -NotePropertyName whisperModel -NotePropertyValue $wmodel
 if ($ffmpeg) { $cfg | Add-Member -Force -NotePropertyName ffmpeg -NotePropertyValue $ffmpeg }
+if ($tess) { $cfg | Add-Member -Force -NotePropertyName tesseract -NotePropertyValue $tess }
 $cfg | ConvertTo-Json | Set-Content -Encoding UTF8 $cfgPath
 
-Write-Host "`nGotowe. Uruchom ponownie OSINT-IG i otworz Baza znajomych -> Silnik AI: wszystkie trzy pozycje powinny miec zielony znaczek." -ForegroundColor Green
+Write-Host "`nGotowe. Uruchom ponownie OSINT-IG i otworz Baza znajomych -> Silnik AI: wszystkie pozycje powinny miec zielony znaczek." -ForegroundColor Green

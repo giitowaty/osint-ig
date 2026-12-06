@@ -6,6 +6,7 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   HeartIcon,
+  LayersIcon,
   MessageCircleIcon,
   MonitorSmartphoneIcon,
   RefreshCwIcon,
@@ -54,6 +55,7 @@ import {
   type AiState,
 } from "@/views/ai-panel"
 import { CommentSearch } from "@/views/comment-search"
+import { ReelGroupsBox } from "@/views/reel-groups"
 import { ActivityLine, Heatmap } from "@/views/emulator-extras"
 
 /* --------------------------------- Pomocnicze --------------------------------- */
@@ -638,6 +640,7 @@ export function PeopleView() {
     false
   )
   const [showSearch, setShowSearch] = React.useState(false)
+  const [showGroups, setShowGroups] = React.useState(false)
   const [auto, setAuto] = React.useState({ key: "", n: 0 })
   const analyzePerson = (k: string) => {
     setSelected(k)
@@ -690,6 +693,18 @@ export function PeopleView() {
       reels: new Set(act.flatMap((p) => p.rows.map((r) => r.reelKey))).size,
     }
   }, [people])
+
+  /** Kto ze znajomych (nick) był przy rolce — do widoku grup całej bazy. */
+  const likers = React.useMemo(() => {
+    const m = new Map<string, string[]>()
+    for (const i of items ?? []) {
+      if (!i.username) continue
+      const l = m.get(i.reelKey) ?? []
+      if (!l.includes(i.username)) l.push(i.username)
+      m.set(i.reelKey, l)
+    }
+    return m
+  }, [items])
 
   if (!items) return <Spinner className="m-8" />
 
@@ -744,6 +759,16 @@ export function PeopleView() {
           </Button>
           <Button
             size="xs"
+            variant={showGroups ? "secondary" : "outline"}
+            onClick={() => setShowGroups((v) => !v)}
+            disabled={!Object.keys(ai.results.analyses).length}
+            title="Grupy podobnych rolek w całej bazie (z analiz AI)"
+          >
+            <LayersIcon data-icon="inline-start" />
+            Grupy rolek
+          </Button>
+          <Button
+            size="xs"
             variant={showAi === "prompts" ? "secondary" : "outline"}
             onClick={() =>
               setShowAi((v) => (v === "prompts" ? false : "prompts"))
@@ -795,6 +820,18 @@ export function PeopleView() {
           initialTab={showAi}
           onClose={() => setShowAi(false)}
         />
+      )}
+      {showGroups && (
+        <section className="max-h-[60vh] overflow-y-auto border bg-card p-4">
+          <ReelGroupsBox
+            autoLoad
+            results={ai.results}
+            likers={likers}
+            onPerson={(k) =>
+              setSelected(people.some((p) => p.key === k) ? k : `?${k}`)
+            }
+          />
+        </section>
       )}
       {showSearch && items && (
         <CommentSearch

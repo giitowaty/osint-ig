@@ -8,13 +8,17 @@
  *      adres wideo) — tylko gdy jest link i sesja,
  *   2. wideo w najniższej jakości → ffmpeg: kilka klatek + ścieżka audio,
  *   3. transkrypcja mowy (whisper.cpp albo openai-whisper, lokalnie),
- *   4. lokalny model w Ollama (obraz + tekst) → tematy z listy, tagi, rodzaj,
- *      streszczenie; bez Ollamy — klasyfikator słów kluczowych.
+ *   4. tekst z klatek (OCR: tesseract, a bez niego — model z obrazem),
+ *   5. lokalny model w Ollama (obraz + tekst) → tematy z listy, tagi, rodzaj,
+ *      streszczenie, marki i logo, miejsca, obiekty; bez Ollamy — klasyfikator
+ *      słów kluczowych,
+ *   6. wektor treści (model embeddingów w Ollama albo słowa i tagi) — do
+ *      grupowania podobnych rolek (api/reel-groups.js).
  * Na końcu model pisze krótkie podsumowanie zainteresowań osoby.
  *
  * Wszystko poza zapytaniem o dane rolki działa na tym komputerze. Każdy etap
  * jest opcjonalny: brak ffmpeg/whisper/Ollamy obniża dokładność, ale nie
- * zatrzymuje analizy. Wynik każdej rolki trafia do pamięci (analyses.json) —
+ * zatrzymuje analizy. Wynik każdej rolki trafia do bazy (api/db.js) —
  * rolka polubiona przez 10 osób jest analizowana raz.
  *
  * Program sam niczego nie instaluje poza modelami, o które użytkownik
@@ -30,6 +34,8 @@ const { igGet, UA } = require("./instagram");
 const { Trace } = require("./trace");
 const android = require("./android");
 const { TOPICS, KINDS, TONES, classifyKeywords, hashtags, cleanCustomTopics, activeTopics } = require("./reel-topics");
+const store = require("./db");
+const groups = require("./reel-groups");
 
 const DATA_DIR = process.env.OSINT_DATA_DIR || path.join(os.homedir(), ".osint-ig");
 const AI_DIR = path.join(DATA_DIR, "ai");
@@ -53,6 +59,9 @@ const DEFAULTS = {
   whisperModel: "",    // plik ggml-*.bin dla whisper.cpp (pusta = z folderu modeli)
   maxAudioSeconds: 120,
   keepFrames: true,
+  ocr: true,           // tekst z klatek (tesseract, gdy jest; inaczej odczytuje model z obrazem)
+  tesseract: "",       // pusta = z PATH / OSINT_TESSERACT
+  embedModel: "",      // model embeddingów w Ollama (pusta = nomic-embed-text, jeśli pobrany)
   guide: "",           // wskazówki dla modelu przy rolce (pusta = domyślne)
   personGuide: "",     // polecenie podsumowania osoby (pusta = domyślne)
   examples: true,      // dołączaj przykładowe odpowiedzi (pomagają małym modelom)
@@ -75,15 +84,24 @@ function writeJson(f, v) {
 }
 
 let config = { ...DEFAULTS, ...readJson(F.config, {}) };
-let analyses = readJson(F.analyses, {});
-let profiles = readJson(F.profiles, {});
 let timings = readJson(F.timings, {});
+// Analizy, profile i wektory: baza SQLite (na starszym Node — pliki JSON).
+let analyses = {};
+let profiles = {};
+let vectors = {};
+const analysesDb = store.collection("ai_analyses", { file: F.analyses, shape: "map", snapshot: () => analyses });
+const profilesDb = store.collection("ai_profiles", { file: F.profiles, shape: "map", snapshot: () => profiles });
+const vectorsDb = store.collection("ai_vectors", { file: path.join(AI_DIR, "vectors.json"), shape: "map", snapshot: () => vectors });
+analyses = analysesDb.load();
+profiles = profilesDb.load();
+vectors = vectorsDb.load();
 
 /** Przeładowanie z dysku (testy podmieniają katalog danych). */
 function reload() {
   config = { ...DEFAULTS, ...readJson(F.config, {}) };
-  analyses = readJson(F.analyses, {});
-  profiles = readJson(F.profiles, {});
+  analyses = analysesDb.load();
+  profiles = profilesDb.load();
+  vectors = vectorsDb.load();
   timings = readJson(F.timings, {});
   detected = null;
 }
@@ -176,6 +194,20 @@ async function detectWhisper() {
   return { ok: false, path: "", kind: "", model: "", error: "nie znaleziono (whisper-cli z whisper.cpp)" };
 }
 
+/** tesseract (OCR) i dostępne języki: pol+eng, gdy jest polski pakiet. */
+async function detectTesseract() {
+  const cmd = config.tesseract || process.env.OSINT_TESSERACT || "tesseract";
+  const r = await probe(cmd, ["--version"]);
+  if (!r.ok) return { ...r, langs: "", error: r.error === "nie znaleziono" ? "nie znaleziono (opcjonalny — tekst z klatek odczyta wtedy model z obrazem)" : r.error };
+  let langs = "eng";
+  try {
+    const out = await runFile(cmd, ["--list-langs"], { timeout: 10000 });
+    const have = out.split(/\r?\n/).map((l) => l.trim());
+    langs = ["pol", "eng"].filter((l) => have.includes(l)).join("+") || have.filter((l) => /^[a-z_]{3,}$/.test(l) && l !== "osd")[0] || "eng";
+  } catch { /* zostaje eng */ }
+  return { ...r, langs, error: langs.includes("pol") ? "" : "brak polskiego pakietu (tesseract-ocr-pol) — czyta tylko po angielsku" };
+}
+
 async function ollamaJson(p, body, timeoutMs = 8000) {
   const res = await fetch(`${config.ollamaUrl.replace(/\/$/, "")}${p}`, body
     ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) }
@@ -184,6 +216,7 @@ async function ollamaJson(p, body, timeoutMs = 8000) {
   return res.json();
 }
 
+const EMBED_MODEL = "nomic-embed-text";
 const visionCache = new Map();
 async function modelHasVision(model) {
   if (visionCache.has(model)) return visionCache.get(model);
@@ -204,10 +237,11 @@ async function detectOllama(rec) {
     const names = models.map((m) => m.name);
     const has = (n) => names.find((x) => x === n || x === `${n}:latest` || x.split(":")[0] === n && !n.includes(":"));
     const chosen = (config.model && has(config.model)) || has(rec.model) || "";
-    return { ok: true, url: config.ollamaUrl, models, model: chosen, vision: chosen ? await modelHasVision(chosen) : false,
+    const embedModel = (config.embedModel && has(config.embedModel)) || has(EMBED_MODEL) || names.find((n) => /embed|bge-|minilm/i.test(n)) || "";
+    return { ok: true, url: config.ollamaUrl, models, model: chosen, vision: chosen ? await modelHasVision(chosen) : false, embedModel,
       error: chosen ? "" : config.model ? `model ${config.model} nie jest pobrany` : `brak modelu — pobierz ${rec.model}` };
   } catch (e) {
-    return { ok: false, url: config.ollamaUrl, models: [], model: "", vision: false,
+    return { ok: false, url: config.ollamaUrl, models: [], model: "", vision: false, embedModel: "",
       error: /fetch failed|ECONNREFUSED|timeout|aborted/i.test(String(e.message || e.cause)) ? "Ollama nie działa (nie zainstalowana albo nie uruchomiona)" : String(e.message).slice(0, 200) };
   }
 }
@@ -219,8 +253,8 @@ async function detect(force = false) {
   const hw = await hardware();
   const rec = recommend(hw);
   const ffmpegPath = config.ffmpeg || process.env.OSINT_FFMPEG || "ffmpeg";
-  const [ffmpeg, whisper, ollama] = await Promise.all([probe(ffmpegPath, ["-version"]), detectWhisper(), detectOllama(rec)]);
-  const v = { hw, rec, ffmpeg, whisper, ollama };
+  const [ffmpeg, whisper, ollama, tesseract] = await Promise.all([probe(ffmpegPath, ["-version"]), detectWhisper(), detectOllama(rec), detectTesseract()]);
+  const v = { hw, rec, ffmpeg, whisper, ollama, tesseract };
   detected = { t: Date.now(), v };
   return v;
 }
@@ -236,6 +270,7 @@ function speed(rec) {
     meta: timings.meta ?? 6, download: timings.download ?? 4, ffmpeg: timings.ffmpeg ?? 3,
     whisperRt: timings.whisperRt ?? s.whisperRt, llmBase: timings.llmBase ?? s.llmBase,
     llmPerImage: timings.llmPerImage ?? s.llmPerImage, summary: timings.summary ?? s.summary, keywords: 0.05,
+    ocr: timings.ocr ?? 1.5, embed: timings.embed ?? 0.5,
   };
 }
 
@@ -275,7 +310,7 @@ async function estimate(personKey, { force = false, withSession = true } = {}) {
   const todo = reels.filter((r) => force || !analyses[r.reelKey]);
   const useIg = withSession && config.useSession;
   const llm = d.ollama.ok && !!d.ollama.model;
-  const counts = { withLink: 0, video: 0, transcribe: 0, frames: 0 };
+  const counts = { withLink: 0, video: 0, transcribe: 0, frames: 0, ocr: 0 };
   let seconds = 0;
   for (const r of todo) {
     const info = reelInfo(r.reelKey);
@@ -290,6 +325,9 @@ async function estimate(personKey, { force = false, withSession = true } = {}) {
     const images = llm && d.ollama.vision ? (video ? config.frames : 1) : 0;
     counts.frames += images;
     seconds += llm ? sp.llmBase + images * sp.llmPerImage : sp.keywords;
+    // OCR tylko na klatkach/miniaturze z IG (zrzut z emulatora to głównie interfejs).
+    if (config.ocr && d.tesseract.ok && useIg && info.link) { counts.ocr++; seconds += (video ? config.frames : 1) * sp.ocr; }
+    if (llm && d.ollama.embedModel) seconds += sp.embed;
   }
   if (llm && reels.length) seconds += sp.summary;
   const warnings = [];
@@ -297,6 +335,8 @@ async function estimate(personKey, { force = false, withSession = true } = {}) {
   else if (!d.ollama.vision) warnings.push(`Model ${d.ollama.model} nie widzi obrazu — analiza tylko tekstu.`);
   if (!d.ffmpeg.ok) warnings.push("Brak ffmpeg — bez klatek z wideo i bez transkrypcji (zostaje miniatura/zrzut).");
   else if (config.transcribe && !d.whisper.ok) warnings.push(`Bez transkrypcji mowy: whisper ${d.whisper.error}.`);
+  if (config.ocr && !d.tesseract.ok) warnings.push(d.ollama.vision ? "Bez tesseract — napisy z klatek odczyta model z obrazem (mniej dokładnie)." : "Bez OCR — brak tesseract i modelu z obrazem, napisy na filmie nie będą czytane.");
+  if (llm && !d.ollama.embedModel) warnings.push(`Grupowanie podobnych rolek po słowach i tagach — pobierz ${EMBED_MODEL}, żeby grupować po znaczeniu.`);
   if (!useIg) warnings.push("Bez sesji IG — tylko opis i zrzut ekranu z emulatora (połącz sesję, żeby pobrać wideo).");
   else if (counts.withLink < todo.length) warnings.push(`${todo.length - counts.withLink} rolek bez linku — dla nich tylko opis i zrzut (użyj „Uzupełnij linki”).`);
   return {
@@ -376,6 +416,37 @@ async function transcribe(d, video, dir) {
   const clean = txt.replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
   // whisper „słyszy” muzykę jako powtarzane frazy — odfiltruj oczywiste śmieci.
   return /^(\(?(muzyka|music|♪)\)?[\s.]*)*$/i.test(clean) ? "" : clean.slice(0, 4000);
+}
+
+/** Linia OCR wygląda na interfejs Instagrama albo szum (liczniki, przyciski, pojedyncze znaki). */
+const OCR_NOISE = /^(polub|lubię|like|komentarz|comment|udostępnij|share|wyślij|send|obserwuj|follow|reels?|rolki|oryginalny dźwięk|original audio|sponsorowane|sponsored|\d+[.,]?\d*\s*(tys|mln|k|m)?\.?)$/i;
+
+/** Czyści tekst z OCR: wiersze z ≥3 literami, bez powtórzeń między klatkami i bez interfejsu IG. */
+function cleanOcr(texts) {
+  const seen = new Set();
+  const out = [];
+  for (const t of texts) {
+    for (const raw of String(t || "").split(/\r?\n/)) {
+      const line = raw.replace(/[|_~^`]+/g, " ").replace(/\s+/g, " ").trim();
+      if ((line.match(/\p{L}/gu) || []).length < 3 || OCR_NOISE.test(line)) continue;
+      // Śmieci OCR: większość znaków to nie litery.
+      if ((line.match(/[\p{L}\p{N}\s]/gu) || []).length / line.length < 0.7) continue;
+      const k = line.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(line);
+    }
+  }
+  return out.join("\n").slice(0, 1500);
+}
+
+/** Tekst widoczny na klatkach (napisy na filmie, szyldy, opakowania) — tesseract, lokalnie. */
+async function ocrImages(t, images) {
+  const texts = [];
+  for (const f of images) {
+    try { texts.push(await runFile(t.path, [f, "stdout", "-l", t.langs || "eng", "--psm", "11"], { timeout: 60000 })); } catch { /* pojedyncza klatka */ }
+  }
+  return cleanOcr(texts);
 }
 
 /* ----------------------------- Instrukcje dla modelu -----------------------------
@@ -533,6 +604,8 @@ function reelSchema(ids = topicsNow().map((t) => t.id)) {
       brands: arr({ type: "string" }),
       places: arr({ type: "string" }),
       people: arr({ type: "string" }),
+      objects: arr({ type: "string" }),
+      onScreenText: { type: "string" },
       confidence: { type: "number" },
     },
     required: ["topics", "tags", "kind", "summary", "confidence"],
@@ -551,10 +624,15 @@ function reelPrompt(ctx) {
   if (ctx.location) lines.push(`Lokalizacja: ${ctx.location}`);
   if (ctx.altText) lines.push(`Automatyczny opis obrazu od Instagrama: ${ctx.altText}`);
   if (ctx.transcript) lines.push(`Transkrypcja mowy: ${ctx.transcript.slice(0, 2500)}`);
+  if (ctx.ocr) lines.push(`Tekst odczytany z klatek (OCR, może mieć literówki): ${ctx.ocr.slice(0, 1200)}`);
   if (ctx.comments.length) lines.push(`Komentarze znajomych pod rolką: ${ctx.comments.slice(0, 5).map((c) => `„${c}”`).join("; ")}`);
   if (ctx.imageNote) lines.push(ctx.imageNote);
   if (config.examples) lines.push("", EXAMPLES);
-  lines.push("", "Zwróć: topics (id z listy), tags (3–8 krótkich tagów po polsku, konkretnie: np. „BMW E46”, „Tatry”, „ramen”), kind, summary (1–2 zdania po polsku: o czym jest rolka), lang (kod języka mowy/opisu), tone, brands, places, people (tylko osoby publiczne rozpoznane z opisu lub napisów), confidence (0–1).");
+  lines.push("", "Zwróć: topics (id z listy), tags (3–8 krótkich tagów po polsku, konkretnie: np. „BMW E46”, „Tatry”, „ramen”), kind, summary (1–2 zdania po polsku: o czym jest rolka), lang (kod języka mowy/opisu), tone, "
+    + "brands (marki i produkty rozpoznane z logo, opakowań, napisów, mowy lub opisu — tylko pewne), places (miasta, kraje, lokale, szlaki, obiekty — z lokalizacji, napisów lub rozpoznawalnych miejsc na klatkach), "
+    + "people (tylko osoby publiczne rozpoznane z opisu lub napisów), objects (2–6 głównych rzeczy widocznych na klatkach, np. „deska surfingowa”, „ramen”, „BMW”), "
+    + (ctx.imageNote && !ctx.ocr ? "onScreenText (napisy nałożone na film i inny czytelny tekst z klatek, przepisane dokładnie, do 300 znaków; pusty, gdy brak), " : "")
+    + "confidence (0–1).");
   return lines.join("\n");
 }
 
@@ -586,7 +664,8 @@ function normalizeAnalysis(raw, fallbackText) {
     summary: String(raw.summary || "").slice(0, 400),
     lang: String(raw.lang || "").slice(0, 8),
     tone: TONES.includes(raw.tone) ? raw.tone : "",
-    brands: strList(raw.brands, 6), places: strList(raw.places, 6), people: strList(raw.people, 6),
+    brands: strList(raw.brands, 6), places: strList(raw.places, 6), people: strList(raw.people, 6), objects: strList(raw.objects, 6),
+    onScreenText: String(raw.onScreenText || "").trim().slice(0, 400),
     confidence: Math.max(0, Math.min(1, Number(raw.confidence) || 0.5)),
   };
 }
@@ -615,7 +694,7 @@ async function analyzeReel(r, ctx) {
   const dir = path.join(MEDIA_DIR, r.reelKey);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  const sources = { meta: false, frames: 0, transcript: false, thumb: false, screenshot: false };
+  const sources = { meta: false, frames: 0, transcript: false, ocr: false, thumb: false, screenshot: false };
   let meta = {};
 
   if (info.link && ctx.session && config.useSession && !ctx.igBlocked) {
@@ -678,8 +757,19 @@ async function analyzeReel(r, ctx) {
     if (f && fs.existsSync(f)) { images = [f]; sources.screenshot = true; }
   }
 
+  // Tekst z klatek: tesseract (zrzut ekranu z emulatora pomijamy — to głównie interfejs IG).
+  let ocr = "";
+  const ocrImgs = sources.screenshot ? [] : images;
+  if (config.ocr && d.tesseract && d.tesseract.ok && ocrImgs.length) {
+    setStep("tekst z klatek (OCR)");
+    const s = Date.now();
+    ocr = await ocrImages(d.tesseract, ocrImgs);
+    sources.ocr = !!ocr;
+    learn("ocr", (Date.now() - s) / 1000 / ocrImgs.length);
+  }
+
   const comments = (android.getComments()[r.reelKey] || []).map((c) => c.text).filter(Boolean);
-  const textAll = [caption, meta.music, meta.location, meta.altText, transcript, comments.join(" ")].filter(Boolean).join("\n");
+  const textAll = [caption, meta.music, meta.location, meta.altText, transcript, ocr, comments.join(" ")].filter(Boolean).join("\n");
   let result;
   let engine = "słowa kluczowe";
   if (d.ollama.ok && d.ollama.model) {
@@ -688,7 +778,7 @@ async function analyzeReel(r, ctx) {
     const useImages = d.ollama.vision ? images : [];
     try {
       const raw = await ollamaChat(d.ollama.model, reelPrompt({
-        owner: meta.owner || info.owner, caption, music: meta.music, location: meta.location, altText: meta.altText, transcript, comments,
+        owner: meta.owner || info.owner, caption, music: meta.music, location: meta.location, altText: meta.altText, transcript, comments, ocr,
         imageNote: useImages.length ? (sources.screenshot ? "Załączony obraz to zrzut ekranu telefonu z tą rolką (pomiń elementy interfejsu Instagrama)." : `Załączone obrazy to ${useImages.length} klatki z rolki w kolejności.`) : "",
       }), useImages.map((f) => fs.readFileSync(f).toString("base64")), reelSchema(), 10 * 60000);
       result = normalizeAnalysis(raw, textAll);
@@ -703,6 +793,11 @@ async function analyzeReel(r, ctx) {
   }
   if (!result) result = classifyKeywords(textAll, topicsNow());
   if (!result.tags.length) result.tags = hashtags(caption).slice(0, 8);
+  // Napisy z klatek: OCR, a bez niego — odczyt modelu z obrazem.
+  if (!ocr && config.ocr && result.onScreenText) { ocr = result.onScreenText; sources.ocr = true; }
+  delete result.onScreenText;
+  // Lokalizacja oznaczona przez autora to najpewniejsze miejsce.
+  result.places = strList([meta.location, ...(result.places || [])], 6);
 
   // Klatki zostają (małe JPG) do podglądu w karcie osoby; reszta jest usuwana.
   const kept = config.keepFrames ? images.filter((f) => f.startsWith(dir)).map((f) => path.basename(f)) : [];
@@ -712,12 +807,89 @@ async function analyzeReel(r, ctx) {
     reelKey: r.reelKey, link: info.link, owner: meta.owner || info.owner, caption: caption.slice(0, 1500),
     takenAt: meta.takenAt || null, duration: meta.duration || null, music: meta.music || "", location: meta.location || "",
     playCount: meta.playCount ?? null, likeCount: meta.likeCount ?? null,
-    transcript, ...result, engine, sources, frames: kept, at: new Date().toISOString(), ms: Date.now() - t0,
+    transcript, ocr, ...result, engine, sources, frames: kept, at: new Date().toISOString(), ms: Date.now() - t0,
   };
   analyses[r.reelKey] = a;
-  writeJson(F.analyses, analyses);
+  analysesDb.put(r.reelKey, a);
+  // Wektor treści do grupowania podobnych rolek (gdy jest model embeddingów).
+  if (d.ollama.ok && d.ollama.embedModel) {
+    setStep("wektor treści");
+    const s = Date.now();
+    try { await embedReels([r.reelKey], d.ollama.embedModel); learn("embed", (Date.now() - s) / 1000); }
+    catch (e) { jobLog("warn", `@${a.owner}: wektor treści — ${e.message}`); }
+  }
   writeJson(F.timings, timings);
   return a;
+}
+
+/* ------------------------------ Wektory i grupy podobnych rolek ------------------------------ */
+
+/** Liczy (brakujące) wektory treści rolek modelem embeddingów w Ollama, partiami po 16. */
+async function embedReels(keys, model) {
+  const todo = keys.filter((k) => analyses[k] && !(vectors[k] && vectors[k].model === model));
+  let done = 0;
+  for (let i = 0; i < todo.length; i += 16) {
+    const part = todo.slice(i, i + 16);
+    const j = await ollamaJson("/api/embed", { model, input: part.map((k) => groups.docText(analyses[k], topicLabel).slice(0, 4000)), keep_alive: "10m" }, 5 * 60000);
+    const embs = Array.isArray(j.embeddings) ? j.embeddings : [];
+    const entries = [];
+    part.forEach((k, n) => {
+      if (!Array.isArray(embs[n])) return;
+      vectors[k] = { model, v: embs[n].map((x) => Math.round(x * 1e5) / 1e5), at: new Date().toISOString() };
+      entries.push([k, vectors[k]]);
+    });
+    vectorsDb.put(entries);
+    done += entries.length;
+  }
+  return done;
+}
+
+/** Rolki osoby albo wszystkie przeanalizowane. */
+const reelKeysFor = (person) => (person ? personTrace(person).map((r) => r.reelKey) : Object.keys(analyses)).filter((k) => analyses[k]);
+
+/**
+ * Grupy podobnych rolek: osoby (person) albo całej bazy. Gdy jest model
+ * embeddingów, najpierw dolicza brakujące wektory (rolki sprzed jego instalacji).
+ */
+async function reelGroups(person) {
+  const keys = reelKeysFor(person);
+  let embedModel = "";
+  let note = "";
+  if (keys.length > 1) {
+    const d = await detect();
+    if (d.ollama.ok && d.ollama.embedModel) {
+      try { await embedReels(keys.slice(0, 400), d.ollama.embedModel); embedModel = d.ollama.embedModel; }
+      catch (e) { note = `Wektory z ${d.ollama.embedModel} niedostępne (${e.message}) — grupuję po słowach i tagach.`; }
+    } else note = `Bez modelu embeddingów — grupuję po słowach i tagach (pobierz ${EMBED_MODEL}, żeby grupować po znaczeniu).`;
+  }
+  return { ...groups.groupReels({ keys, analyses, vectors, embedModel, labelOf: topicLabel }), note, person: person || "" };
+}
+
+/** Rolki najbardziej podobne do jednej (spośród całej bazy). */
+async function similarReels(reelKey) {
+  const d = await detect();
+  const embedModel = d.ollama.ok && d.ollama.embedModel && vectors[reelKey] && vectors[reelKey].model === d.ollama.embedModel ? d.ollama.embedModel : "";
+  const keys = Object.keys(analyses).filter((k) => !embedModel || (vectors[k] && vectors[k].model === embedModel));
+  return groups.similarTo(reelKey, { keys, analyses, vectors, embedModel });
+}
+
+/** Marki, miejsca i obiekty z rolek osoby, ważone aktywnością (komentarz 2, udostępnienie 1.5, polubienie 1). */
+function entities(trace) {
+  const out = { brands: {}, places: {}, objects: {} };
+  for (const r of trace) {
+    const a = analyses[r.reelKey];
+    if (!a) continue;
+    for (const f of ["brands", "places", "objects"]) {
+      for (const v of new Set((a[f] || []).map((x) => String(x).trim()).filter(Boolean))) {
+        const k = groups.fold(v);
+        const e = out[f][k] || (out[f][k] = { label: v, weight: 0, reels: 0 });
+        e.weight += r.weight;
+        e.reels++;
+      }
+    }
+  }
+  const top = (m, n) => Object.values(m).sort((a, b) => b.weight - a.weight || b.reels - a.reels).slice(0, n);
+  return { brands: top(out.brands, 12), places: top(out.places, 12), objects: top(out.objects, 12) };
 }
 
 /** Ważony rozkład tematów osoby (polubienie 1, udostępnienie 1.5, komentarz 2). */
@@ -739,7 +911,8 @@ function aggregate(trace) {
 
 async function summarizePerson(ctx, trace, label) {
   const topics = aggregate(trace);
-  const base = { at: new Date().toISOString(), reels: trace.filter((r) => analyses[r.reelKey]).length, topics, label };
+  const ent = entities(trace);
+  const base = { at: new Date().toISOString(), reels: trace.filter((r) => analyses[r.reelKey]).length, topics, label, brands: ent.brands, places: ent.places };
   if (!(ctx.d.ollama.ok && ctx.d.ollama.model)) return { ...base, model: "", summary: "", interests: [], formats: [] };
   setStep("podsumowanie osoby");
   const s = Date.now();
@@ -750,6 +923,8 @@ async function summarizePerson(ctx, trace, label) {
   const prompt = [
     `Osoba ${label} polubiła/skomentowała/udostępniła poniższe rolki (próbka z karty „Znajomi” na Instagramie).`,
     `Rozkład tematów (ważony): ${topics.slice(0, 8).map((t) => `${t.label} ${Math.round(t.share * 100)}%`).join(", ")}.`,
+    ...(ent.brands.length ? [`Marki w rolkach: ${ent.brands.slice(0, 8).map((e) => `${e.label} (${e.reels})`).join(", ")}.`] : []),
+    ...(ent.places.length ? [`Miejsca w rolkach: ${ent.places.slice(0, 8).map((e) => `${e.label} (${e.reels})`).join(", ")}.`] : []),
     "", ...lines, "",
     config.personGuide || DEFAULT_PERSON_GUIDE,
     PERSON_GUARD,
@@ -823,7 +998,7 @@ async function start({ person, label, session, force = false }) {
       job.current = null;
       if (!job.stopRequested || trace.some((r) => analyses[r.reelKey])) {
         profiles[person] = await summarizePerson(ctx, trace, job.label);
-        writeJson(F.profiles, profiles);
+        profilesDb.put(person, profiles[person]);
       }
       jobLog("ok", `Gotowe: ${job.done - job.failed} rolek przeanalizowanych${job.failed ? `, ${job.failed} błędów` : ""}.`);
     } catch (e) {
@@ -914,8 +1089,8 @@ function configure(input) {
   if (input.model !== undefined) next.model = String(input.model).trim();
   if (input.frames !== undefined) next.frames = num(input.frames, 0, 8) | 0;
   if (input.maxAudioSeconds !== undefined) next.maxAudioSeconds = num(input.maxAudioSeconds, 10, 600) | 0;
-  for (const k of ["transcribe", "useSession", "keepFrames"]) if (input[k] !== undefined) next[k] = bool(input[k]);
-  for (const k of ["ffmpeg", "whisperCmd", "whisperModel"]) if (input[k] !== undefined) next[k] = String(input[k]).trim();
+  for (const k of ["transcribe", "useSession", "keepFrames", "ocr"]) if (input[k] !== undefined) next[k] = bool(input[k]);
+  for (const k of ["ffmpeg", "whisperCmd", "whisperModel", "tesseract", "embedModel"]) if (input[k] !== undefined) next[k] = String(input[k]).trim();
   Object.assign(next, cleanPromptFields(input, pick(next)));
   config = next;
   writeJson(F.config, config);
@@ -929,7 +1104,7 @@ const getConfig = () => ({ ...config });
 /** Domyślne teksty i pełny podgląd tego, co dostaje model (z przykładową rolką). */
 function prompts() {
   const sample = reelPrompt({ owner: "przyklad.konto", caption: "Weekend w Tatrach #gory #fyp", music: "Utwór — Wykonawca", location: "Zakopane",
-    transcript: "Dzisiaj wchodzimy na Kasprowy…", comments: ["ale widoki!"], imageNote: "Załączone obrazy to 4 klatki z rolki w kolejności." });
+    transcript: "Dzisiaj wchodzimy na Kasprowy…", ocr: "KASPROWY WIERCH 1987 m", comments: ["ale widoki!"], imageNote: "Załączone obrazy to 4 klatki z rolki w kolejności." });
   return {
     defaults: { guide: DEFAULT_GUIDE, personGuide: DEFAULT_PERSON_GUIDE },
     fixed: { role: ROLE, guard: GUARD, personGuard: PERSON_GUARD, examples: EXAMPLES },
@@ -952,10 +1127,12 @@ function framePath(reelKey, name) {
 function forget(reelKey) {
   delete analyses[reelKey];
   fs.rmSync(path.join(MEDIA_DIR, String(reelKey).replace(/[^a-f0-9]/g, "")), { recursive: true, force: true });
-  writeJson(F.analyses, analyses);
+  analysesDb.del(reelKey);
+  if (vectors[reelKey]) { delete vectors[reelKey]; vectorsDb.del(reelKey); }
 }
 
 module.exports = {
   detect, estimate, start, stop, status, busy, waitIdle, configure, getConfig, getAnalyses, getProfiles, framePath, forget,
   pullModel, pullStatus, prompts, topicsInfo, presetList, applyPreset, savePreset, deletePreset, personTrace, aggregate, recommend, normalizeAnalysis, reelPrompt, setRunner, reload, DEFAULTS, AI_DIR,
+  reelGroups, similarReels, entities, embedReels, cleanOcr, EMBED_MODEL,
 };

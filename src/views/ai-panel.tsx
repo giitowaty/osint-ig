@@ -8,6 +8,7 @@ import {
   DownloadIcon,
   FileAudioIcon,
   RefreshCwIcon,
+  ScanTextIcon,
   SaveIcon,
   SparklesIcon,
   SquareIcon,
@@ -22,6 +23,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { useApiBase } from "@/hooks/use-api-base"
 import { PromptEditor } from "@/views/ai-prompts"
+import { ReelGroupsBox } from "@/views/reel-groups"
 import type { PersonSummary } from "@/lib/emulator"
 import {
   estimateAi,
@@ -155,7 +157,7 @@ export function AiSettings({
     if (s?.config && !cfg) setTimeout(() => setCfg(s.config), 0)
   }, [s, cfg])
   if (!s || !cfg) return <Spinner className="m-4" />
-  const { hw, rec, ollama, ffmpeg, whisper } = s.tools
+  const { hw, rec, ollama, ffmpeg, whisper, tesseract } = s.tools
   const pull = s.pull
   const set = <K extends keyof AiConfig>(k: K, v: AiConfig[K]) =>
     setCfg({ ...cfg, [k]: v })
@@ -164,8 +166,8 @@ export function AiSettings({
     setSaving(true)
     try {
       // Tylko ustawienia silnika — instrukcje zapisuje osobno edytor instrukcji.
-      const { ollamaUrl, model, frames, transcribe, useSession, ffmpeg, whisperCmd, whisperModel, maxAudioSeconds, keepFrames } = cfg!
-      setCfg(await saveAiConfig({ ollamaUrl, model, frames, transcribe, useSession, ffmpeg, whisperCmd, whisperModel, maxAudioSeconds, keepFrames }))
+      const { ollamaUrl, model, frames, transcribe, useSession, ffmpeg, whisperCmd, whisperModel, maxAudioSeconds, keepFrames, ocr, tesseract, embedModel } = cfg!
+      setCfg(await saveAiConfig({ ollamaUrl, model, frames, transcribe, useSession, ffmpeg, whisperCmd, whisperModel, maxAudioSeconds, keepFrames, ocr, tesseract, embedModel }))
       await ai.refresh(true)
       toast.success("Zapisano ustawienia analizy AI")
     } catch (e) {
@@ -329,6 +331,41 @@ export function AiSettings({
                   </Button>
                 )}
             </Ok>
+            <Ok ok={tesseract.ok}>
+              <b>Tesseract</b> (napisy z klatek, opcjonalny):{" "}
+              {tesseract.ok
+                ? `${tesseract.version?.replace(/^tesseract\s*/i, "") ?? ""} · ${tesseract.langs}${tesseract.error ? ` — ${tesseract.error}` : ""}`
+                : tesseract.error}
+              {!tesseract.ok && (
+                <button
+                  className="ml-1 inline-flex items-center underline"
+                  onClick={() =>
+                    void openExternal(
+                      "https://tesseract-ocr.github.io/tessdoc/Installation.html"
+                    )
+                  }
+                >
+                  instalacja <ArrowUpRightIcon className="size-3" />
+                </button>
+              )}
+            </Ok>
+            <Ok ok={!!ollama.embedModel}>
+              <b>Model embeddingów</b> (grupy podobnych rolek, opcjonalny):{" "}
+              {ollama.embedModel ||
+                "brak — grupowanie po słowach i tagach (mniej trafne)"}
+              {ollama.ok && !ollama.embedModel && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="mt-1"
+                  disabled={!!pull?.running}
+                  onClick={() => void doPull("ollama", "nomic-embed-text")}
+                >
+                  <DownloadIcon data-icon="inline-start" />
+                  Pobierz nomic-embed-text (~0,3 GB)
+                </Button>
+              )}
+            </Ok>
             {pull && (
               <div className="flex flex-col gap-1">
                 <span>
@@ -393,6 +430,30 @@ export function AiSettings({
               />
             </label>
             <label className="flex items-center justify-between gap-2">
+              Czytaj napisy z klatek (OCR)
+              <Switch
+                checked={cfg.ocr}
+                onCheckedChange={(v) => set("ocr", v)}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              Model do grup podobnych rolek
+              <select
+                value={cfg.embedModel}
+                onChange={(e) => set("embedModel", e.target.value)}
+                className="h-7 max-w-[60%] border bg-background px-1.5"
+              >
+                <option value="">
+                  automatycznie ({ollama.embedModel || "nomic-embed-text"})
+                </option>
+                {ollama.models.map((m) => (
+                  <option key={m.name} value={m.name}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center justify-between gap-2">
               Zachowaj klatki do podglądu
               <Switch
                 checked={cfg.keepFrames}
@@ -426,6 +487,12 @@ export function AiSettings({
                   placeholder="plik modelu ggml-base.bin"
                   value={cfg.whisperModel}
                   onChange={(e) => set("whisperModel", e.target.value)}
+                  className="h-7 text-xs"
+                />
+                <Input
+                  placeholder="tesseract (np. C:\Program Files\Tesseract-OCR\tesseract.exe)"
+                  value={cfg.tesseract}
+                  onChange={(e) => set("tesseract", e.target.value)}
                   className="h-7 text-xs"
                 />
               </div>
@@ -488,6 +555,7 @@ function EstimateBox({
         <li>Wideo do pobrania: {est.counts.video}</li>
         <li>Transkrypcje mowy: {est.counts.transcribe}</li>
         <li>Obrazów dla modelu: {est.counts.frames}</li>
+        <li>Rolek z OCR napisów: {est.counts.ocr ?? 0}</li>
       </ul>
       {est.warnings.map((w) => (
         <p key={w} className="text-status-warn">
@@ -818,6 +886,47 @@ export function AiPersonSection({
             )}
           </div>
 
+          {(interests.brands.length > 0 || interests.places.length > 0) && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {[
+                { title: "Marki i logo w rolkach", list: interests.brands },
+                { title: "Miejsca w rolkach", list: interests.places },
+              ]
+                .filter((x) => x.list.length > 0)
+                .map((x) => (
+                  <div key={x.title} className="flex flex-col gap-1.5">
+                    <h4 className="text-xs font-semibold">{x.title}</h4>
+                    <div className="flex flex-wrap gap-1">
+                      {x.list.map((e) => (
+                        <span
+                          key={e.label}
+                          className="border px-1.5 py-0.5 text-xs"
+                          title={`${e.reels} rolek, waga aktywności ${e.weight}`}
+                        >
+                          {e.label}
+                          {e.reels > 1 && (
+                            <span className="text-muted-foreground">
+                              {" "}
+                              ×{e.reels}
+                            </span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {analyzed.length >= 3 && (
+            <ReelGroupsBox
+              key={`${p.key}-${analyzed.length}`}
+              person={p.key}
+              results={ai.results}
+              compact
+            />
+          )}
+
           <div className="flex flex-col gap-2">
             <h4 className="text-xs font-semibold">Przeanalizowane rolki</h4>
             <ul className="flex flex-col divide-y">
@@ -858,10 +967,23 @@ export function AiPersonSection({
                           .join(" ")}
                       </span>
                     )}
+                    {((a.brands?.length ?? 0) > 0 ||
+                      (a.places?.length ?? 0) > 0 ||
+                      (a.objects?.length ?? 0) > 0) && (
+                      <span className="text-muted-foreground">
+                        {[
+                          a.places?.length && `📍 ${a.places.join(", ")}`,
+                          a.brands?.length && `marki: ${a.brands.join(", ")}`,
+                          a.objects?.length && `widać: ${a.objects.join(", ")}`,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    )}
                     <span className="text-[10px] text-muted-foreground">
                       {[
                         a.music && `♪ ${a.music}`,
-                        a.location && `📍 ${a.location}`,
+                        !a.places?.length && a.location && `📍 ${a.location}`,
                         a.takenAt &&
                           `opublikowana ${new Date(a.takenAt).toLocaleDateString("pl-PL")}`,
                       ]
@@ -878,6 +1000,17 @@ export function AiPersonSection({
                             : ""}
                       {` · pewność ${Math.round(a.confidence * 100)}%`}
                     </span>
+                    {a.ocr && (
+                      <details>
+                        <summary className="cursor-pointer text-muted-foreground">
+                          <ScanTextIcon className="mr-1 inline size-3 align-[-2px]" />
+                          tekst z klatek
+                        </summary>
+                        <p className="mt-1 border-l pl-2 whitespace-pre-line">
+                          {a.ocr}
+                        </p>
+                      </details>
+                    )}
                     {a.transcript && (
                       <details>
                         <summary className="cursor-pointer text-muted-foreground">

@@ -28,6 +28,7 @@ const { parseReelRef, fetchReelLikers, fetchUserReels, fetchReelComments } = req
 const android = require("./android");
 const emuSchedule = require("./emu-schedule");
 const reelAi = require("./reel-ai");
+const store = require("./db");
 const {
   buildPayload, buildPayloadTraced, normalizePosts, collectConnections, estimateAudience,
 } = require("./normalize");
@@ -264,7 +265,7 @@ const server = http.createServer(async (req, res) => {
   const t0 = Date.now();
   res.on("finish", () => {
     if (u.pathname.startsWith("/api/") && u.pathname !== "/api/img" && !u.pathname.startsWith("/api/extension/") &&
-      !/^\/api\/(emu\/(status|screen|shot|results|schedule|directory|comments)|ai\/(status|results|frame|estimate))$/.test(u.pathname)) {
+      !/^\/api\/(emu\/(status|screen|shot|results|schedule|directory|comments)|ai\/(status|results|frame|estimate|groups|similar)|db\/info)$/.test(u.pathname)) {
       log(`${req.method} ${u.pathname}${u.search.replace(/url=[^&]+/, "url=…")} → ${res.statusCode} ${Date.now() - t0}ms`);
     }
   });
@@ -608,6 +609,42 @@ const server = http.createServer(async (req, res) => {
         return res.end(fs.readFileSync(f));
       }
 
+      case "/api/ai/groups":
+        try {
+          return sendJson(req, res, 200, { ok: true, ...(await reelAi.reelGroups(String(u.searchParams.get("person") || ""))) });
+        } catch (e) {
+          return sendJson(req, res, 500, { ok: false, error: { code: "GROUPS", message: e.message } });
+        }
+
+      case "/api/ai/similar":
+        return sendJson(req, res, 200, { ok: true, ...(await reelAi.similarReels(String(u.searchParams.get("reelKey") || ""))) });
+
+      /* ---- Magazyn danych (api/db.js): SQLite albo JSON ---- */
+      case "/api/db/info":
+        return sendJson(req, res, 200, { ok: true, ...store.info() });
+
+      case "/api/db/backup":
+        try {
+          const b = store.backup();
+          log(`Kopia zapasowa bazy: ${b.name}`);
+          return sendJson(req, res, 200, { ok: true, backup: b, info: store.info() });
+        } catch (e) {
+          return sendJson(req, res, 500, { ok: false, error: { code: "BACKUP", message: e.message } });
+        }
+
+      case "/api/db/export": {
+        const body = JSON.stringify(store.exportAll());
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Content-Disposition": `attachment; filename="osint-ig-dane-${new Date().toISOString().slice(0, 10)}.json"`, ...corsHeaders(req) });
+        return res.end(body);
+      }
+
+      case "/api/db/backup/file": {
+        const f = store.backupPath(u.searchParams.get("name"));
+        if (!f) { res.writeHead(404, corsHeaders(req)); return res.end(); }
+        res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename="${path.basename(f)}"`, ...corsHeaders(req) });
+        return fs.createReadStream(f).pipe(res);
+      }
+
       case "/api/emu/shot":
       case "/api/emu/screen": {
         try {
@@ -648,6 +685,9 @@ const server = http.createServer(async (req, res) => {
 /** Uruchamia nasłuch (wywoływane przy `node api/server.js` i z sidecara Tauri). */
 function start() {
   emuSchedule.startScheduler();
+  // Kopia zapasowa bazy raz na dobę (sprawdzane przy starcie i co godzinę).
+  store.autoBackup();
+  setInterval(() => store.autoBackup(), 3600e3).unref();
   const extensionPort = Number(process.env.OSINT_EXTENSION_PORT) || 17654;
   extensionBridge.listener.on("error", (e) => {
     log(`Połączenie rozszerzenia niedostępne na porcie ${extensionPort} (${e.code}). Zamknij inne instancje OSINT-IG.`);

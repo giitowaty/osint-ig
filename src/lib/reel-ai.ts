@@ -16,7 +16,8 @@ export interface AiTools {
   rec: { tier: "gpu" | "cpu" | "low"; model: string; sizeGB: number; vision: boolean; whisper: string; note: string }
   ffmpeg: AiTool
   whisper: AiTool & { kind: string; model: string }
-  ollama: { ok: boolean; url: string; models: { name: string; sizeGB: number; params: string }[]; model: string; vision: boolean; error: string }
+  tesseract: AiTool & { langs: string }
+  ollama: { ok: boolean; url: string; models: { name: string; sizeGB: number; params: string }[]; model: string; vision: boolean; embedModel: string; error: string }
 }
 
 export interface AiConfig {
@@ -30,6 +31,9 @@ export interface AiConfig {
   whisperModel: string
   maxAudioSeconds: number
   keepFrames: boolean
+  ocr: boolean
+  tesseract: string
+  embedModel: string
   guide: string
   personGuide: string
   examples: boolean
@@ -79,7 +83,7 @@ export interface AiEstimate {
   perReel: number
   engine: string
   tier: string
-  counts: { withLink: number; video: number; transcribe: number; frames: number }
+  counts: { withLink: number; video: number; transcribe: number; frames: number; ocr: number }
   warnings: string[]
 }
 
@@ -140,9 +144,12 @@ export interface ReelAnalysis {
   brands?: string[]
   places?: string[]
   people?: string[]
+  objects?: string[]
+  /** Tekst z klatek (OCR albo odczyt modelu z obrazem). */
+  ocr?: string
   confidence: number
   engine: string
-  sources: { meta: boolean; frames: number; transcript: boolean; thumb: boolean; screenshot: boolean }
+  sources: { meta: boolean; frames: number; transcript: boolean; ocr?: boolean; thumb: boolean; screenshot: boolean }
   frames: string[]
   at: string
   ms: number
@@ -157,6 +164,37 @@ export interface PersonProfile {
   interests: { label: string; evidence: string }[]
   formats: string[]
   topics: { id: string; label: string; share: number }[]
+  brands?: EntityCount[]
+  places?: EntityCount[]
+}
+
+export interface EntityCount {
+  label: string
+  weight: number
+  reels: number
+}
+
+export interface ReelGroup {
+  label: string
+  size: number
+  reels: string[]
+  tags: string[]
+  brands: string[]
+  places: string[]
+  objects: string[]
+  topics: { id: string; label: string }[]
+  cohesion: number
+}
+
+export interface ReelGroups {
+  method: "embeddings" | "tfidf"
+  model: string
+  total: number
+  skipped: number
+  ungrouped: number
+  groups: ReelGroup[]
+  note: string
+  person: string
 }
 
 export interface AiResults {
@@ -205,6 +243,9 @@ export const startAi = (person: string, label: string, force = false) =>
 export const stopAi = () => aiGet<{ job: AiJob | null }>("/api/ai/stop")
 export const pullAiModel = (kind: AiPull["kind"], name: string) =>
   aiGet<{ pull: AiPull }>(`/api/ai/pull?kind=${kind}&name=${encodeURIComponent(name)}`).then((r) => r.pull)
+export const fetchReelGroups = (person = "") => aiGet<ReelGroups & { ok: true }>(`/api/ai/groups?person=${encodeURIComponent(person)}`)
+export const fetchSimilar = (reelKey: string) =>
+  aiGet<{ method: string; items: { reelKey: string; score: number }[] }>(`/api/ai/similar?reelKey=${encodeURIComponent(reelKey)}`)
 export const forgetAnalysis = (reelKey: string) => aiGet(`/api/ai/forget?reelKey=${encodeURIComponent(reelKey)}`)
 export const frameUrl = (base: string, reelKey: string, name: string) =>
   `${base}/api/ai/frame?reelKey=${encodeURIComponent(reelKey)}&name=${encodeURIComponent(name)}`
@@ -236,7 +277,10 @@ const actionWeight = (r: EmuActivity) =>
  * z rozkładem tematów wszystkich przeanalizowanych rolek w bazie — dzięki
  * temu widać, co tę osobę wyróżnia, a nie to, co lubią wszyscy.
  */
-export function interestProfile(rows: EmuActivity[], res: AiResults): { topics: InterestTopic[]; analyzed: number; tags: { tag: string; n: number }[] } {
+export function interestProfile(
+  rows: EmuActivity[],
+  res: AiResults
+): { topics: InterestTopic[]; analyzed: number; tags: { tag: string; n: number }[]; brands: EntityCount[]; places: EntityCount[] } {
   const label = (id: string) => res.topics.find((t) => t.id === id)?.label ?? id
   const base: Record<string, number> = {}
   let baseTotal = 0
@@ -244,6 +288,7 @@ export function interestProfile(rows: EmuActivity[], res: AiResults): { topics: 
   const sum: Record<string, number> = {}
   const count: Record<string, number> = {}
   const tags: Record<string, number> = {}
+  const ent = { brands: {} as Record<string, EntityCount>, places: {} as Record<string, EntityCount> }
   let total = 0
   const seen = new Set<string>()
   for (const r of rows) {
@@ -257,7 +302,16 @@ export function interestProfile(rows: EmuActivity[], res: AiResults): { topics: 
       total += w * t.score
     }
     for (const tag of a.tags) tags[tag.toLowerCase()] = (tags[tag.toLowerCase()] ?? 0) + 1
+    for (const f of ["brands", "places"] as const) {
+      for (const v of new Set((a[f] ?? []).map((x) => x.trim()).filter(Boolean))) {
+        const k = v.toLowerCase()
+        const e = (ent[f][k] ??= { label: v, weight: 0, reels: 0 })
+        e.weight += w
+        e.reels++
+      }
+    }
   }
+  const top = (m: Record<string, EntityCount>) => Object.values(m).sort((a, b) => b.weight - a.weight || b.reels - a.reels).slice(0, 10)
   const topics = Object.entries(sum)
     .map(([id, v]) => {
       const share = total ? v / total : 0
@@ -269,5 +323,7 @@ export function interestProfile(rows: EmuActivity[], res: AiResults): { topics: 
     topics,
     analyzed: seen.size,
     tags: Object.entries(tags).map(([tag, n]) => ({ tag, n })).sort((a, b) => b.n - a.n).slice(0, 20),
+    brands: top(ent.brands),
+    places: top(ent.places),
   }
 }
