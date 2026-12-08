@@ -378,8 +378,8 @@ function usersFromResponse(j) {
  * Pobiera listę obserwujących/obserwowanych (paginacja z opóźnieniami). Każda
  * strona to osobny krok widoczny na żywo.
  */
-async function fetchFriendList(trace, username, type, session, limit) {
-  const user = await fetchProfileUser(trace, username, session);
+async function fetchFriendList(trace, username, type, session, limit, knownUser) {
+  const user = knownUser || await fetchProfileUser(trace, username, session);
   const id = user.id;
   if (!id) throw new ApiError("IG_BAD_RESPONSE", { stage: "fetch", message: "Nie udało się ustalić ID konta." });
   if (user.is_private && !user.followed_by_viewer) {
@@ -388,6 +388,7 @@ async function fetchFriendList(trace, username, type, session, limit) {
   const kind = type === "following" ? "following" : "followers";
   const cap = Math.min(Math.max(1, limit || 300), 2000);
   const out = [];
+  const fullNames = {};
   let maxId = "";
   let page = 0;
   let stopReason = "koniec listy";
@@ -418,6 +419,7 @@ async function fetchFriendList(trace, username, type, session, limit) {
       break;
     }
     const names = usersFromResponse(json);
+    for (const u of json.users || []) if (u && u.username && u.full_name) fullNames[String(u.username).toLowerCase()] = String(u.full_name).slice(0, 120);
     for (const n of names) out.push(n);
     trace.emit({ type: "progress", stage: "list", current: out.length, total: cap, label: `${out.length} kont` });
     if (!names.length) { stopReason = "pusta strona"; break; }
@@ -437,6 +439,7 @@ async function fetchFriendList(trace, username, type, session, limit) {
     count: Math.min(out.length, cap),
     users: out.slice(0, cap),
     truncated: out.length >= cap,
+    fullNames,
     pages: page,
     stopReason,
   };

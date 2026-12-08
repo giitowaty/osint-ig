@@ -20,7 +20,7 @@ function csvCell(v: unknown): string {
   return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
-function csv(rows: unknown[][]): string {
+export function csv(rows: unknown[][]): string {
   // BOM: Excel poprawnie rozpozna UTF-8 (polskie znaki).
   return "﻿" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n")
 }

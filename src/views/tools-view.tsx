@@ -1,5 +1,5 @@
 import * as React from "react"
-import { BookmarkIcon, DownloadIcon, PuzzleIcon, Trash2Icon, UploadIcon } from "lucide-react"
+import { ArchiveIcon, BookmarkIcon, DatabaseIcon, DownloadIcon, PuzzleIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { PageBody, Panel } from "@/components/profile-parts"
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { downloadJson } from "@/lib/analysis"
 import { BOOKMARKLET_HREF } from "@/lib/collector"
+import { backupDb, downloadBackup, exportDb, fetchDbInfo, fmtBytes, type DbInfo } from "@/lib/db"
 import { importSession, savedSize } from "@/lib/persist"
 import { isTauri } from "@/lib/runtime"
 import { getState, setState, useStore } from "@/lib/store"
@@ -41,6 +42,106 @@ function Bookmarklet() {
       <BookmarkIcon className="size-3.5" />
       OSINT-IG zbieracz
     </a>
+  )
+}
+
+/** Baza danych backendu: emulator, komentarze, analizy AI — SQLite albo JSON. */
+function DatabasePanel() {
+  const [info, setInfo] = React.useState<DbInfo | null>(null)
+  const [error, setError] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  React.useEffect(() => {
+    fetchDbInfo().then(setInfo, (e) => setError(e instanceof Error ? e.message : String(e)))
+  }, [])
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true)
+    try {
+      await fn()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Panel
+      title="Baza danych"
+      description="Wyniki emulatora, komentarze i analizy AI — na tym komputerze."
+    >
+      <div className="flex flex-col gap-3 text-sm">
+        {error && <p className="text-xs text-status-bad">Silnik niedostępny: {error}</p>}
+        {info && (
+          <>
+            <p className="flex items-center gap-2">
+              <DatabaseIcon className="size-4 text-muted-foreground" />
+              {info.mode === "sqlite" ? (
+                <span>
+                  <b>SQLite</b> {info.sqliteVersion} · {fmtBytes(info.size)}
+                </span>
+              ) : (
+                <span>
+                  <b>Pliki JSON</b> · {fmtBytes(info.size)}
+                </span>
+              )}
+            </p>
+            {info.reason && <p className="text-xs text-status-warn">{info.reason}</p>}
+            <p className="truncate text-xs text-muted-foreground" title={info.file}>
+              {info.file}
+            </p>
+            <ul className="grid grid-cols-[1fr_auto] gap-x-4 text-xs">
+              {info.collections.map((c) => (
+                <React.Fragment key={c.name}>
+                  <li className="text-muted-foreground">{c.label}</li>
+                  <li className="text-right tnum">{c.rows.toLocaleString("pl-PL")}</li>
+                </React.Fragment>
+              ))}
+            </ul>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const r = await backupDb()
+                    setInfo(r.info)
+                    toast.success(`Kopia zapasowa: ${r.backup.name} (${fmtBytes(r.backup.size)})`)
+                  })
+                }
+              >
+                <ArchiveIcon data-icon="inline-start" />
+                Zrób kopię teraz
+              </Button>
+              <Button size="xs" variant="outline" disabled={busy} onClick={() => void run(exportDb)}>
+                <DownloadIcon data-icon="inline-start" />
+                Eksport wszystkiego (JSON)
+              </Button>
+            </div>
+            {info.backups.length > 0 && (
+              <details className="text-xs">
+                <summary className="cursor-pointer text-muted-foreground">
+                  Kopie zapasowe ({info.backups.length}) — automatycznie raz na dobę, zostaje 10 najnowszych
+                </summary>
+                <ul className="mt-1 flex flex-col gap-0.5">
+                  {info.backups.map((b) => (
+                    <li key={b.name} className="flex items-center gap-2">
+                      <span className="flex-1 truncate">{b.name}</span>
+                      <span className="text-muted-foreground tnum">{fmtBytes(b.size)}</span>
+                      <button className="underline" onClick={() => void run(() => downloadBackup(b.name))}>
+                        pobierz
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-muted-foreground">
+                  Przywracanie: zamknij program, usuń osint.db-wal i osint.db-shm, a osint.db podmień na kopię (z folderu „kopie” w {info.dataDir}).
+                </p>
+              </details>
+            )}
+          </>
+        )}
+      </div>
+    </Panel>
   )
 }
 
@@ -151,6 +252,8 @@ export function ToolsView() {
             </div>
           </div>
         </Panel>
+
+        <DatabasePanel />
 
         <Panel title="Skróty klawiszowe" className="xl:col-span-2 2xl:col-span-3">
           <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2 xl:grid-cols-3">
