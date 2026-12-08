@@ -11,10 +11,25 @@
 
 const { ApiError, toApiError } = require("./errors");
 const { profileFromWebGraphql } = require("./web-profile");
+const { query: igQuery, loadQueries } = require("./ig-queries");
+const { guessGender } = require("./names");
 
-const IG_APP_ID = "936619743392459";
-// Authenticated viewer query used by the web client (not a public profile lookup).
-const VIEWER_URL = "https://www.instagram.com/graphql/query/?query_hash=d6f4427fbe92d846298cf93df0b937d3&variables=%7B%7D";
+/**
+ * Osoba z listy obserwujących: nazwa wyświetlana i szacunek płci z imienia
+ * (ten sam słownik co próbka komentujących). Daje próbkę setek osób zamiast
+ * kilku z podglądu komentarzy.
+ */
+function personFrom(u) {
+  const fullName = String((u && u.full_name) || "").trim().slice(0, 100);
+  const g = guessGender(fullName, u.username);
+  return { fullName, gender: g.gender, confidence: g.confidence };
+}
+
+// Identyfikatory zapytań (app id, query_hash, doc_id) są w ig-queries.js i można
+// je nadpisać plikiem bez przebudowy programu, gdy Instagram je zmieni.
+// Zapytanie o konto zalogowanej sesji używane przez web klienta (nie profil publiczny).
+const viewerUrl = () =>
+  `https://www.instagram.com/graphql/query/?query_hash=${igQuery("viewerQueryHash")}&variables=%7B%7D`;
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/128.0 Safari/537.36";
@@ -156,7 +171,7 @@ async function igGet(trace, o) {
     const t0 = Date.now();
     const headers = {
       "User-Agent": UA,
-      "x-ig-app-id": IG_APP_ID,
+      "x-ig-app-id": igQuery("appId"),
       "X-Requested-With": "XMLHttpRequest",
       Accept: "*/*",
       "Accept-Language": "pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7",
@@ -287,69 +302,89 @@ async function fetchProfileUser(trace, username, session, knownId) {
   return fetchWebProfile(trace, username, session, knownId);
 }
 
-async function fetchWebProfile(trace, username, session, knownId) {
+/** Pobiera stronę profilu z sesją i wyłuskuje tokeny żądań (fb_dtsg, lsd). Nie zachowuje HTML-a. */
+async function pageTokens(trace, username, session) {
   const referer = `https://www.instagram.com/${encodeURIComponent(username)}/`;
   const { text } = await igGet(trace, { stage: "bootstrap", label: `Inicjalizacja strony @${username}`,
     url: referer, session, responseType: "html" });
   // Extract only request tokens; never retain or log the authenticated HTML.
   const dtsg = text.match(/"DTSGInitialData"\s*,\s*\[\s*\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/)?.[1];
   const lsd = text.match(/"LSD"\s*,\s*\[\s*\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/)?.[1];
+  const profileId = text.match(/"profile_id"\s*:\s*"(\d+)"/)?.[1];
   // Diagnostyka bez wartości tokenów: brak fb_dtsg/lsd zwykle oznacza, że strona
   // nie była zalogowana, a wtedy GraphQL odsyła na stronę główną.
   trace.log(dtsg && lsd ? "info" : "warn",
     `Tokeny strony: fb_dtsg ${dtsg ? "jest" : "BRAK"}, lsd ${lsd ? "jest" : "BRAK"}.`);
-  const query = async (name, docId, variables) => {
-    const body = new URLSearchParams({ doc_id: docId, variables: JSON.stringify(variables),
-      fb_api_req_friendly_name: name, fb_api_caller_class: "RelayModern", __a: "1", __user: "0",
-      __d: "www", av: session.userId || "0", __comet_req: "7", server_timestamps: "true" });
-    if (dtsg) {
-      body.set("fb_dtsg", dtsg);
-      body.set("jazoest", "2" + [...dtsg].reduce((sum, c) => sum + c.charCodeAt(0), 0));
-    }
-    if (lsd) body.set("lsd", lsd);
-    const result = await igGet(trace, { stage: "fetch", label: `${name} @${username}`,
-      url: "https://www.instagram.com/graphql/query", method: "POST", body,
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://www.instagram.com",
-        ...(lsd ? { "X-FB-LSD": lsd } : {}) }, referer, session });
-    return result.json;
-  };
-  const readDetails = async (id) => {
-    const details = await query("PolarisProfilePageContentQuery", "28036671149327607", {
+  return { dtsg, lsd, profileId, referer };
+}
+
+/** Jedno zapytanie web GraphQL (POST /graphql/query) z tokenami strony. Zwraca JSON. */
+async function graphqlQuery(trace, { username, session, tokens, name, docId, variables }) {
+  const { dtsg, lsd, referer } = tokens;
+  const body = new URLSearchParams({ doc_id: docId, variables: JSON.stringify(variables),
+    fb_api_req_friendly_name: name, fb_api_caller_class: "RelayModern", __a: "1", __user: "0",
+    __d: "www", av: session.userId || "0", __comet_req: "7", server_timestamps: "true" });
+  if (dtsg) {
+    body.set("fb_dtsg", dtsg);
+    body.set("jazoest", "2" + [...dtsg].reduce((sum, c) => sum + c.charCodeAt(0), 0));
+  }
+  if (lsd) body.set("lsd", lsd);
+  const result = await igGet(trace, { stage: "fetch", label: `${name} @${username}`,
+    url: "https://www.instagram.com/graphql/query", method: "POST", body,
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://www.instagram.com",
+      ...(lsd ? { "X-FB-LSD": lsd } : {}) }, referer, session });
+  return result.json;
+}
+
+/** Dane profilu po ID (PolarisProfilePageContentQuery). */
+async function readProfileDetails(trace, username, session, tokens, id) {
+  const details = await graphqlQuery(trace, { username, session, tokens,
+    name: "PolarisProfilePageContentQuery", docId: igQuery("profilePageContent"), variables: {
       enable_integrity_filters: true, id: String(id),
       __relay_internal__pv__PolarisCannesGuardianExperienceEnabledrelayprovider: true,
       __relay_internal__pv__PolarisCASB976ProfileEnabledrelayprovider: false,
       __relay_internal__pv__PolarisWebSchoolsEnabledrelayprovider: false,
       __relay_internal__pv__PolarisRepostsConsumptionEnabledrelayprovider: false,
       __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: true,
-    });
-    const profile = details.data?.user;
-    if (!profile || profile.username?.toLowerCase() !== username.toLowerCase()) {
-      throw new ApiError("IG_BAD_RESPONSE", { stage: "fetch", message: "Dane Instagrama nie pasują do żądanego profilu." });
-    }
-    return profile;
-  };
-  const knownProfile = knownId ? await readDetails(knownId) : null;
+    } });
+  const profile = details.data?.user;
+  if (!profile || profile.username?.toLowerCase() !== username.toLowerCase()) {
+    throw new ApiError("IG_BAD_RESPONSE", { stage: "fetch", message: "Dane Instagrama nie pasują do żądanego profilu." });
+  }
+  return profile;
+}
+
+/** Ostatnie posty profilu (PolarisProfilePostsQuery). Zwraca krawędzie osi czasu. */
+async function readProfilePosts(trace, username, session, tokens) {
+  const posts = await graphqlQuery(trace, { username, session, tokens,
+    name: "PolarisProfilePostsQuery", docId: igQuery("profilePosts"), variables: {
+      data: { count: 12, include_reel_media_seen_timestamp: true, include_relationship_info: true,
+        latest_besties_reel_media: true, latest_reel_media: true }, username,
+      __relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider: true,
+      __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: true,
+      __relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider: false,
+    } });
+  const feed = posts.data?.xdt_api__v1__feed__user_timeline_graphql_connection;
+  if (!feed || !Array.isArray(feed.edges)) throw new ApiError("IG_BAD_RESPONSE", {
+    stage: "fetch", message: "Instagram nie zwrócił listy postów profilu." });
+  return feed.edges;
+}
+
+async function fetchWebProfile(trace, username, session, knownId) {
+  const tokens = await pageTokens(trace, username, session);
+  const knownProfile = knownId ? await readProfileDetails(trace, username, session, tokens, knownId) : null;
   if (knownProfile && (knownProfile.media_count === 0 || (knownProfile.is_private && !knownProfile.friendship_status?.following))) {
     trace.log("info", "Dane profilu dostępne; brak widocznych postów dla połączonego konta.");
     return profileFromWebGraphql(knownProfile, []);
   }
-  const posts = await query("PolarisProfilePostsQuery", "28542612348729311", {
-    data: { count: 12, include_reel_media_seen_timestamp: true, include_relationship_info: true,
-      latest_besties_reel_media: true, latest_reel_media: true }, username,
-    __relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider: true,
-    __relay_internal__pv__PolarisShortDramaEnabledrelayprovider: true,
-    __relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider: false,
-  });
-  const feed = posts.data?.xdt_api__v1__feed__user_timeline_graphql_connection;
-  if (!feed || !Array.isArray(feed.edges)) throw new ApiError("IG_BAD_RESPONSE", {
-    stage: "fetch", message: "Instagram nie zwrócił listy postów profilu." });
-  const owner = feed.edges.map((e) => e.node?.user).find((u) => u?.username?.toLowerCase() === username.toLowerCase());
-  const id = knownId || owner?.pk || owner?.id || text.match(/"profile_id"\s*:\s*"(\d+)"/)?.[1];
+  const edges = await readProfilePosts(trace, username, session, tokens);
+  const owner = edges.map((e) => e.node?.user).find((u) => u?.username?.toLowerCase() === username.toLowerCase());
+  const id = knownId || owner?.pk || owner?.id || tokens.profileId;
   if (!id) throw new ApiError("IG_BAD_RESPONSE", { stage: "fetch",
     message: "Nie udało się ustalić ID profilu bez widocznych postów.",
     hint: "Profil może być pusty lub prywatny. Sprawdź, czy jego posty są widoczne dla połączonego konta." });
-  const profile = knownProfile || await readDetails(id);
-  return profileFromWebGraphql(profile, feed.edges);
+  const profile = knownProfile || await readProfileDetails(trace, username, session, tokens, id);
+  return profileFromWebGraphql(profile, edges);
 }
 
 /** One bounded page, so the client can checkpoint a long followers run. */
@@ -360,7 +395,7 @@ async function fetchFollowersPage(trace, username, userId, session, cursor, coun
     url, session, referer: `https://www.instagram.com/${encodeURIComponent(username)}/` });
   if (json.status === "fail" || !Array.isArray(json.users)) throw new ApiError("IG_BAD_RESPONSE", { stage: "list", message: "Instagram nie zwrócił listy obserwujących." });
   const users = json.users.filter((u) => u && /^[A-Za-z0-9._]{1,30}$/.test(u.username || "") && /^\d+$/.test(String(u.pk || u.id || "")))
-    .map((u) => ({ username: u.username.toLowerCase(), id: String(u.pk || u.id) }));
+    .map((u) => ({ username: u.username.toLowerCase(), id: String(u.pk || u.id), ...personFrom(u) }));
   const nextCursor = json.next_max_id ? String(json.next_max_id) : null;
   if (nextCursor && nextCursor === cursor) throw new ApiError("IG_BAD_RESPONSE", { stage: "list", message: "Instagram zwrócił ponownie tę samą stronę obserwujących." });
   if (nextCursor && !users.length) throw new ApiError("IG_BAD_RESPONSE", { stage: "list", message: "Instagram zwrócił pustą stronę z kolejnym kursorem." });
@@ -388,6 +423,7 @@ async function fetchFriendList(trace, username, type, session, limit) {
   const kind = type === "following" ? "following" : "followers";
   const cap = Math.min(Math.max(1, limit || 300), 2000);
   const out = [];
+  const people = [];
   let maxId = "";
   let page = 0;
   let stopReason = "koniec listy";
@@ -419,6 +455,7 @@ async function fetchFriendList(trace, username, type, session, limit) {
     }
     const names = usersFromResponse(json);
     for (const n of names) out.push(n);
+    for (const u of json.users || []) if (u && u.username) people.push({ username: String(u.username).toLowerCase(), ...personFrom(u) });
     trace.emit({ type: "progress", stage: "list", current: out.length, total: cap, label: `${out.length} kont` });
     if (!names.length) { stopReason = "pusta strona"; break; }
     if (!json.next_max_id) break;
@@ -437,35 +474,76 @@ async function fetchFriendList(trace, username, type, session, limit) {
     type: kind,
     count: Math.min(out.length, cap),
     users: out.slice(0, cap),
+    // nazwa wyświetlana + szacunek płci (do widoku Odbiorcy)
+    people: people.slice(0, cap),
     truncated: out.length >= cap,
     pages: page,
     stopReason,
   };
 }
 
-/** Zwraca konto powiązane z cookie sesji. */
-async function fetchWhoami(trace, session) {
-  const { json, upstream } = await igGet(trace, {
-    stage: "session",
-    label: "GET web viewer (konto zalogowanej sesji)",
-    url: VIEWER_URL,
-    session,
-  });
-  const u = json && json.data && json.data.user;
-  if (!u) {
-    throw new ApiError("IG_SESSION_INVALID", { stage: "session", upstream });
-  }
-  if (!u.username || !u.id) {
-    throw new ApiError("IG_BAD_RESPONSE", { stage: "session", upstream, message: "Nie udało się odczytać konta sesji." });
-  }
+// Weryfikacja sesji: kilka metod, bo Instagram wycofuje stare zapytania (query_hash).
+// Twarde sygnały (wylogowanie, checkpoint, limit) przerywają od razu; pozostałe
+// błędy (np. 404 albo odpowiedź bez konta) przechodzą do następnej metody.
+const WHOAMI_STOP = new Set(["IG_SESSION_INVALID", "IG_LOGIN_REQUIRED", "IG_CHECKPOINT", "IG_RATE_LIMITED"]);
+
+/** Wyłuskuje tylko publiczne pola konta (żadnych danych prywatnych z odpowiedzi). */
+function whoFrom(u, via, session) {
+  const id = u && String(u.pk || u.id || "");
+  if (!u || !u.username || !id) return null;
   return {
     ok: true,
-    username: u.username,
+    username: String(u.username),
     fullName: u.full_name || "",
     avatar: u.profile_pic_url || "",
-    userId: String(u.id),
+    userId: id,
     cookies: session.names,
+    via,
   };
 }
 
-module.exports = { cooldownState, resetCooldown, igGet, fetchProfileUser, fetchFriendList, fetchFollowersPage, fetchWhoami, usersFromResponse, UA };
+/** Zwraca konto powiązane z cookie sesji (kolejno: users/{id}/info, current_user, stare query_hash). */
+async function fetchWhoami(trace, session) {
+  const methods = [];
+  if (session.userId && /^\d+$/.test(session.userId)) {
+    methods.push({ via: "users/info", label: `GET users/${session.userId}/info (konto sesji)`,
+      url: `https://www.instagram.com/api/v1/users/${session.userId}/info/`,
+      pick: (j) => j && j.user && String(j.user.pk || j.user.id) === session.userId ? j.user : null });
+  }
+  methods.push({ via: "current_user", label: "GET accounts/current_user (konto sesji)",
+    url: "https://www.instagram.com/api/v1/accounts/current_user/?edit=true",
+    pick: (j) => j && j.user });
+  methods.push({ via: "viewer", label: "GET web viewer (stare zapytanie query_hash)",
+    url: viewerUrl(), pick: (j) => j && j.data && j.data.user });
+
+  let lastError = null;
+  let noUser = 0;
+  for (const m of methods) {
+    try {
+      const { json, upstream } = await igGet(trace, { stage: "session", label: m.label, url: m.url, session });
+      const who = whoFrom(m.pick(json), m.via, session);
+      if (who) {
+        if (m.via !== methods[0].via) trace.log("info", `Sesję zweryfikowano zapasową metodą (${m.via}).`);
+        return who;
+      }
+      noUser++;
+      lastError = new ApiError("IG_BAD_RESPONSE", { stage: "session", upstream, message: "Instagram nie zwrócił konta sesji tą metodą." });
+    } catch (e) {
+      if (e instanceof ApiError && WHOAMI_STOP.has(e.code)) throw e;
+      lastError = e;
+    }
+    trace.log("warn", `Weryfikacja przez ${m.via} nie powiodła się (${lastError && lastError.code}) — próbuję następnej metody.`);
+  }
+  // Żadna metoda nie zwróciła konta: jeśli wszystkie odpowiedziały „bez konta”, sesja nie jest zalogowana.
+  if (noUser === methods.length) {
+    throw new ApiError("IG_SESSION_INVALID", { stage: "session", upstream: lastError && lastError.upstream,
+      message: "Instagram nie rozpoznał zalogowanego konta żadną metodą weryfikacji." });
+  }
+  throw lastError;
+}
+
+module.exports = {
+  cooldownState, resetCooldown, igGet, fetchProfileUser, fetchFriendList, fetchFollowersPage, fetchWhoami, usersFromResponse, UA,
+  // dla autotestu (api/selftest.js): pojedyncze zapytania do sprawdzenia z osobna
+  fetchWebInfoProfile, pageTokens, readProfilePosts, readProfileDetails, loadQueries,
+};
