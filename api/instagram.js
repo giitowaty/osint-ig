@@ -13,8 +13,11 @@ const { ApiError, toApiError } = require("./errors");
 const { profileFromWebGraphql } = require("./web-profile");
 
 const IG_APP_ID = "936619743392459";
-// Authenticated viewer query used by the web client (not a public profile lookup).
-const VIEWER_URL = "https://www.instagram.com/graphql/query/?query_hash=d6f4427fbe92d846298cf93df0b937d3&variables=%7B%7D";
+// Authenticated viewer lookup used by the web client's own "edit profile" page
+// (not a public profile lookup). The old GraphQL query_hash this used to call
+// is retired by Instagram and now redirects an authenticated session to the
+// homepage instead of erroring, which looked like a rejected cookie.
+const VIEWER_URL = "https://www.instagram.com/api/v1/accounts/current_user/?edit=true";
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/128.0 Safari/537.36";
@@ -453,11 +456,12 @@ async function fetchWhoami(trace, session) {
     url: VIEWER_URL,
     session,
   });
-  const u = json && json.data && json.data.user;
+  const u = json && json.user;
   if (!u) {
     throw new ApiError("IG_SESSION_INVALID", { stage: "session", upstream });
   }
-  if (!u.username || !u.id) {
+  const id = u.pk || u.id;
+  if (!u.username || !id) {
     throw new ApiError("IG_BAD_RESPONSE", { stage: "session", upstream, message: "Nie udało się odczytać konta sesji." });
   }
   return {
@@ -465,7 +469,7 @@ async function fetchWhoami(trace, session) {
     username: u.username,
     fullName: u.full_name || "",
     avatar: u.profile_pic_url || "",
-    userId: String(u.id),
+    userId: String(id),
     cookies: session.names,
   };
 }
