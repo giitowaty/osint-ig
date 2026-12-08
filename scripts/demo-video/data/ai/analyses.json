@@ -1,0 +1,452 @@
+{
+ "868b3b8d2caa08b3": {
+  "reelKey": "868b3b8d2caa08b3",
+  "link": "https://www.instagram.com/reel/Cze.pl0x/",
+  "owner": "podroze.pl",
+  "caption": "",
+  "takenAt": "2026-11-20T12:00:00Z",
+  "duration": 24,
+  "music": "Sunset Lover — Petit Biscuit",
+  "location": "Madeira, Portugal",
+  "transcript": "Dzisiaj jedziemy najpiękniejszą drogą na wyspie, zobaczcie te klify, tu się zatrzymamy na kawę.",
+  "lang": "pl",
+  "tone": "",
+  "confidence": 0.82,
+  "engine": "gemma3:4b + obraz",
+  "sources": {
+   "meta": true,
+   "frames": 4,
+   "transcript": true,
+   "thumb": false,
+   "screenshot": false
+  },
+  "frames": [
+   "frame-1.jpg",
+   "frame-2.jpg",
+   "frame-3.jpg"
+  ],
+  "at": "2026-12-04T15:16:38.970Z",
+  "ms": 41000,
+  "topics": [
+   {
+    "id": "podroze",
+    "score": 1
+   },
+   {
+    "id": "natura",
+    "score": 0.6
+   }
+  ],
+  "tags": [
+   "Madera",
+   "klify",
+   "road trip"
+  ],
+  "kind": "vlog",
+  "summary": "Przejazd widokową drogą wzdłuż klifów na Maderze, z ujęciami z drona."
+ },
+ "1705678df29691d1": {
+  "reelKey": "1705678df29691d1",
+  "link": "https://www.instagram.com/reel/Ce.pl22x/",
+  "owner": "podroze.pl",
+  "caption": "",
+  "takenAt": "2026-11-21T12:00:00Z",
+  "duration": 24,
+  "music": "",
+  "location": "Lisboa",
+  "transcript": "",
+  "lang": "pl",
+  "tone": "",
+  "confidence": 0.82,
+  "engine": "gemma3:4b + obraz",
+  "sources": {
+   "meta": true,
+   "frames": 4,
+   "transcript": false,
+   "thumb": false,
+   "screenshot": false
+  },
+  "frames": [
+   "frame-1.jpg",
+   "frame-2.jpg",
+   "frame-3.jpg"
+  ],
+  "at": "2026-12-04T15:16:38.971Z",
+  "ms": 41000,
+  "topics": [
+   {
+    "id": "podroze",
+    "score": 1
+   },
+   {
+    "id": "jedzenie",
+    "score": 0.6
+   }
+  ],
+  "tags": [
+   "Lizbona",
+   "pastel de nata",
+   "street food"
+  ],
+  "kind": "vlog",
+  "summary": "Spacer po Lizbonie i degustacja pastel de nata w znanej cukierni."
+ },
+ "8e148927ce80b4d3": {
+  "reelKey": "8e148927ce80b4d3",
+  "link": "https://www.instagram.com/reel/C_ani27x/",
+  "owner": "kuchnia_ani",
+  "caption": "",
+  "takenAt": "2026-11-20T12:00:00Z",
+  "duration": 24,
+  "music": "",
+  "location": "",
+  "transcript": "Bulion gotujemy minimum cztery godziny, jajka marynujemy na noc.",
+  "lang": "pl",
+  "tone": "",
+  "confidence": 0.82,
+  "engine": "gemma3:4b + obraz",
+  "sources": {
+   "meta": true,
+   "frames": 4,
+   "transcript": true,
+   "thumb": false,
+   "screenshot": false
+  },
+  "frames": [
+   "frame-1.jpg",
+   "frame-2.jpg",
+   "frame-3.jpg"
+  ],
+  "at": "2026-12-04T15:16:38.971Z",
+  "ms": 41000,
+  "topics": [
+   {
+    "id": "jedzenie",
+    "score": 1
+   }
+  ],
+  "tags": [
+   "ramen",
+   "przepis",
+   "domowe"
+  ],
+  "kind": "poradnik",
+  "summary": "Przepis krok po kroku na domowy ramen z jajkiem marynowanym w sosie sojowym."
+ },
+ "d051e0e9f3b5bddf": {
+  "reelKey": "d051e0e9f3b5bddf",
+  "link": "https://www.instagram.com/reel/Ce.pl49x/",
+  "owner": "podroze.pl",
+  "caption": "",
+  "takenAt": "2026-11-22T12:00:00Z",
+  "duration": 24,
+  "music": "Sunset Lover — Petit Biscuit",
+  "location": "Madeira, Portugal",
+  "transcript": "Dzisiaj jedziemy najpiękniejszą drogą na wyspie, zobaczcie te klify, tu się zatrzymamy na kawę.",
+  "lang": "pl",
+  "tone": "",
+  "confidence": 0.82,
+  "engine": "gemma3:4b + obraz",
+  "sources": {
+   "meta": true,
+   "frames": 4,
+   "transcript": true,
+   "thumb": false,
+   "screenshot": false
+  },
+  "frames": [
+   "frame-1.jpg",
+   "frame-2.jpg",
+   "frame-3.jpg"
+  ],
+  "at": "2026-12-04T15:16:38.971Z",
+  "ms": 41000,
+  "topics": [
+   {
+    "id": "podroze",
+    "score": 1
+   },
+   {
+    "id": "natura",
+    "score": 0.6
+   }
+  ],
+  "tags": [
+   "Madera",
+   "klify",
+   "road trip"
+  ],
+  "kind": "vlog",
+  "summary": "Przejazd widokową drogą wzdłuż klifów na Maderze, z ujęciami z drona."
+ },
+ "3e496a5c5b3f90a3": {
+  "reelKey": "3e496a5c5b3f90a3",
+  "link": "https://www.instagram.com/reel/Carta75x/",
+  "owner": "fit.marta",
+  "caption": "",
+  "takenAt": "2026-11-20T12:00:00Z",
+  "duration": 24,
+  "music": "",
+  "location": "",
+  "transcript": "Pamiętaj, kolana na zewnątrz i pełny zakres ruchu.",
+  "lang": "pl",
+  "tone": "",
+  "confidence": 0.82,
+  "engine": "gemma3:4b + obraz",
+  "sources": {
+   "meta": true,
+   "frames": 4,
+   "transcript": true,
+   "thumb": false,
+   "screenshot": false
+  },
+  "frames": [
+   "frame-1.jpg",
+   "frame-2.jpg",
+   "frame-3.jpg"
+  ],
+  "at": "2026-12-04T15:16:38.971Z",
+  "ms": 41000,
+  "topics": [
+   {
+    "id": "fitness",
+    "score": 1
+   },
+   {
+    "id": "motywacja",
+    "score": 0.6
+   }
+  ],
+  "tags": [
+   "trening pośladków",
+   "siłownia",
+   "plan treningowy"
+  ],
+  "kind": "poradnik",
+  "summary": "Trzy ćwiczenia na pośladki z gumą oporową, z poprawną techniką."
+ },
+ "debc4b397a13c76a": {
+  "reelKey": "debc4b397a13c76a",
+  "link": "https://www.instagram.com/reel/Cmarta2x/",
+  "owner": "fit.marta",
+  "caption": "",
+  "takenAt": "2026-11-21T12:00:00Z",
+  "duration": 24,
+  "music": "",
+  "location": "",
+  "transcript": "Pamiętaj, kolana na zewnątrz i pełny zakres ruchu.",
+  "lang": "pl",
+  "tone": "",
+  "confidence": 0.82,
+  "engine": "gemma3:4b + obraz",
+  "sources": {
+   "meta": true,
+   "frames": 4,
+   "transcript": true,
+   "thumb": false,
+   "screenshot": false
+  },
+  "frames": [
+   "frame-1.jpg",
+   "frame-2.jpg",
+   "frame-3.jpg"
+  ],
+  "at": "2026-12-04T15:16:38.971Z",
+  "ms": 41000,
+  "topics": [
+   {
+    "id": "fitness",
+    "score": 1
+   },
+   {
+    "id": "motywacja",
+    "score": 0.6
+   }
+  ],
+  "tags": [
+   "trening pośladków",
+   "siłownia",
+   "plan treningowy"
+  ],
+  "kind": "poradnik",
+  "summary": "Trzy ćwiczenia na pośladki z gumą oporową, z poprawną techniką."
+ },
+ "408df9a63fe6c222": {
+  "reelKey": "408df9a63fe6c222",
+  "link": "https://www.instagram.com/reel/Cienne5x/",
+  "owner": "memy_codzienne",
+  "caption": "",
+  "takenAt": "2026-11-20T12:00:00Z",
+  "duration": 24,
+  "music": "",
+  "location": "",
+  "transcript": "",
+  "lang": "pl",
+  "tone": "",
+  "confidence": 0.82,
+  "engine": "gemma3:4b + obraz",
+  "sources": {
+   "meta": true,
+   "frames": 4,
+   "transcript": false,
+   "thumb": false,
+   "screenshot": false
+  },
+  "frames": [
+   "frame-1.jpg",
+   "frame-2.jpg",
+   "frame-3.jpg"
+  ],
+  "at": "2026-12-04T15:16:38.971Z",
+  "ms": 41000,
+  "topics": [
+   {
+    "id": "humor",
+    "score": 1
+   },
+   {
+    "id": "relacje",
+    "score": 0.6
+   }
+  ],
+  "tags": [
+   "mem",
+   "poniedziałek"
+  ],
+  "kind": "mem",
+  "summary": "Mem o porannym wstawaniu do pracy w poniedziałek."
+ },
+ "44e062bc50418e70": {
+  "reelKey": "44e062bc50418e70",
+  "link": "https://www.instagram.com/reel/Cenne30x/",
+  "owner": "memy_codzienne",
+  "caption": "",
+  "takenAt": "2026-11-21T12:00:00Z",
+  "duration": 24,
+  "music": "",
+  "location": "",
+  "transcript": "",
+  "lang": "pl",
+  "tone": "",
+  "confidence": 0.82,
+  "engine": "gemma3:4b + obraz",
+  "sources": {
+   "meta": true,
+   "frames": 4,
+   "transcript": false,
+   "thumb": false,
+   "screenshot": false
+  },
+  "frames": [
+   "frame-1.jpg",
+   "frame-2.jpg",
+   "frame-3.jpg"
+  ],
+  "at": "2026-12-04T15:16:38.971Z",
+  "ms": 41000,
+  "topics": [
+   {
+    "id": "humor",
+    "score": 1
+   },
+   {
+    "id": "relacje",
+    "score": 0.6
+   }
+  ],
+  "tags": [
+   "mem",
+   "poniedziałek"
+  ],
+  "kind": "mem",
+  "summary": "Mem o porannym wstawaniu do pracy w poniedziałek."
+ },
+ "bee2974b2cb2c5b6": {
+  "reelKey": "bee2974b2cb2c5b6",
+  "link": "https://www.instagram.com/reel/C_ani26x/",
+  "owner": "kuchnia_ani",
+  "caption": "",
+  "takenAt": "2026-11-21T12:00:00Z",
+  "duration": 24,
+  "music": "",
+  "location": "",
+  "transcript": "Bulion gotujemy minimum cztery godziny, jajka marynujemy na noc.",
+  "lang": "pl",
+  "tone": "",
+  "confidence": 0.82,
+  "engine": "gemma3:4b + obraz",
+  "sources": {
+   "meta": true,
+   "frames": 4,
+   "transcript": true,
+   "thumb": false,
+   "screenshot": false
+  },
+  "frames": [
+   "frame-1.jpg",
+   "frame-2.jpg",
+   "frame-3.jpg"
+  ],
+  "at": "2026-12-04T15:16:38.971Z",
+  "ms": 41000,
+  "topics": [
+   {
+    "id": "jedzenie",
+    "score": 1
+   }
+  ],
+  "tags": [
+   "ramen",
+   "przepis",
+   "domowe"
+  ],
+  "kind": "poradnik",
+  "summary": "Przepis krok po kroku na domowy ramen z jajkiem marynowanym w sosie sojowym."
+ },
+ "6795e890c441c573": {
+  "reelKey": "6795e890c441c573",
+  "link": "https://www.instagram.com/reel/C.pl100x/",
+  "owner": "podroze.pl",
+  "caption": "",
+  "takenAt": "2026-11-23T12:00:00Z",
+  "duration": 24,
+  "music": "",
+  "location": "Lisboa",
+  "transcript": "",
+  "lang": "pl",
+  "tone": "",
+  "confidence": 0.82,
+  "engine": "gemma3:4b + obraz",
+  "sources": {
+   "meta": true,
+   "frames": 4,
+   "transcript": false,
+   "thumb": false,
+   "screenshot": false
+  },
+  "frames": [
+   "frame-1.jpg",
+   "frame-2.jpg",
+   "frame-3.jpg"
+  ],
+  "at": "2026-12-04T15:16:38.971Z",
+  "ms": 41000,
+  "topics": [
+   {
+    "id": "podroze",
+    "score": 1
+   },
+   {
+    "id": "jedzenie",
+    "score": 0.6
+   }
+  ],
+  "tags": [
+   "Lizbona",
+   "pastel de nata",
+   "street food"
+  ],
+  "kind": "vlog",
+  "summary": "Spacer po Lizbonie i degustacja pastel de nata w znanej cukierni."
+ }
+}

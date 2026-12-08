@@ -16,6 +16,9 @@ export type View =
   | "session"
   | "tools"
   | "compare"
+  | "emulator"
+  | "people"
+  | "watch"
 
 export const PROFILE_VIEWS: View[] = ["overview", "content", "audience"]
 
@@ -77,7 +80,7 @@ export interface JobStep {
 
 export interface Job {
   id: string
-  kind: "profile" | "list" | "whoami"
+  kind: "profile" | "list" | "whoami" | "reels"
   label: string
   target?: string
   status: "running" | "ok" | "error" | "cancelled"
