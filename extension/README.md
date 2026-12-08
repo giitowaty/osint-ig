@@ -15,8 +15,6 @@
 
 Aplikacja odbierze sesję, przejdzie do widoku Sesja IG i sprawdzi konto na
 Instagramie. Rozszerzenie pokaże „Połączono” dopiero po udanej weryfikacji.
-Wersja 0.3.1 sprawdza konto zapytaniem web viewer, ponieważ stary endpoint
-accounts/current_user może przekierowywać do HTML mimo poprawnej sesji.
 Nie trzeba kopiować ciasteczek ani wklejać ich ręcznie. Jeżeli Instagram odrzuci
 sesję, szczegóły są w aplikacji. Uruchom tylko jedną instancję OSINT-IG.
 

@@ -36,11 +36,14 @@ async function igHeaders() {
 
 async function whoami() {
   try {
-    const r = await fetch("https://www.instagram.com/graphql/query/?query_hash=d6f4427fbe92d846298cf93df0b937d3&variables=%7B%7D",
+    // Stare GraphQL query_hash jest wycofane przez Instagrama i przy zalogowanej
+    // sesji zwraca stronę główną zamiast danych — current_user to żywy endpoint
+    // używany przez samą stronę IG przy edycji profilu.
+    const r = await fetch("https://www.instagram.com/api/v1/accounts/current_user/?edit=true",
       { headers: await igHeaders(), credentials: "include" });
     if (!r.ok) return "";
     const j = await r.json();
-    return (j && j.data && j.data.user && j.data.user.username) || "";
+    return (j && j.user && j.user.username) || "";
   } catch { return ""; }
 }
 
