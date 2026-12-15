@@ -45,6 +45,21 @@ test("likers: reel info + likers are normalized, top_likers kept, counts reporte
   } finally { global.fetch = original; resetCooldown(); }
 });
 
+test("likers: a deleted reel (HTTP 404) is reported as a missing reel, not a missing account", async () => {
+  const original = global.fetch;
+  resetCooldown();
+  try {
+    global.fetch = async () => new Response(JSON.stringify({ message: "Media not found or unavailable", status: "fail" }),
+      { status: 404, headers: { "content-type": "application/json" } });
+    await assert.rejects(fetchReelLikers(new Trace("t"), parseReelRef("C9xYz_AbCdE"), session), (e) => {
+      assert.equal(e.code, "IG_NOT_FOUND");
+      assert.match(e.message, /rolki/);
+      assert.match(e.hint, /usunięta/);
+      return true;
+    });
+  } finally { global.fetch = original; }
+});
+
 test("user reels: clips feed is paged and deduplicated; falls back to the plain feed when refused", async () => {
   const original = global.fetch;
   try {

@@ -111,9 +111,11 @@ function normalizeReel(item) {
 async function fetchReelLikers(trace, ref, session, limit = 1000) {
   const { id, code } = ref;
   const referer = code ? reelUrl(code) : "https://www.instagram.com/";
+  const notFound = { message: "Instagram nie zna takiej rolki.",
+    hint: "Rolka mogła zostać usunięta albo jest na prywatnym koncie, którego Twoje konto nie obserwuje. Sprawdź link." };
   const { json: info, upstream } = await igGet(trace, {
     stage: "fetch", label: `GET media info ${code || id}`, url: `https://www.instagram.com/api/v1/media/${id}/info/`,
-    referer, session,
+    referer, session, notFound,
   });
   const item = Array.isArray(info?.items) ? info.items[0] : null;
   if (!item) throw new ApiError("IG_NOT_FOUND", { stage: "fetch", upstream, message: "Instagram nie zwrócił danych rolki.",
@@ -123,7 +125,7 @@ async function fetchReelLikers(trace, ref, session, limit = 1000) {
 
   const { json } = await igGet(trace, {
     stage: "list", label: `GET likers ${reel.code || id}`, url: `https://www.instagram.com/api/v1/media/${id}/likers/`,
-    referer, session,
+    referer, session, notFound,
   });
   if (!json || !Array.isArray(json.users)) {
     throw new ApiError("IG_BAD_RESPONSE", { stage: "list", message: "Instagram nie zwrócił listy polubień rolki." });

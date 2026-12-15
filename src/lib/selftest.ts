@@ -21,7 +21,9 @@ export async function runSelftest(username: string, useSession: boolean): Promis
       message: `${failed.length} z ${report.checks.length} zapytań nie działa (${failed.map((c) => c.label).join(", ")}).`,
       hint: failed[0].hint ?? undefined,
     } : undefined)
-    if (!failed.length) log("ok", "app", `Autotest Instagrama: wszystkie sprawdzone zapytania działają${report.authenticated ? "" : " (bez sesji)"}.`)
+    const warned = report.checks.some((c) => c.status === "warn")
+    if (!failed.length) log("ok", "app", `Autotest Instagrama: wszystkie sprawdzone zapytania działają${report.authenticated ? "" : " (bez sesji)"}` +
+      `${warned ? "; Instagram odmówił tylko zapytaniu bez sesji z tego adresu IP" : ""}.`)
     return report
   } catch (e) {
     const body: ApiErrorBody = e instanceof AppError ? e.body

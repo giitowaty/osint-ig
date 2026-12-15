@@ -12,7 +12,7 @@ const { Trace } = require("./trace");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "osint-igq-"));
 const cfgFile = path.join(dir, "ig-queries.json");
 const session = { cookie: "sessionid=1%3Asynthetic", csrf: "synthetic", userId: "1", names: ["sessionid"] };
-const html = '<script>["DTSGInitialData",[],{"token":"t1"}],["LSD",[],{"token":"t2"}]</script>';
+const html = '<script>["DTSGInitialData",[],{"token":"t1"}],["LSD",[],{"token":"t2"}],"profile_id":"25025320"</script>';
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 const page = () => new Response(html, { headers: { "content-type": "text/html" } });
 
@@ -28,7 +28,7 @@ beforeEach(() => {
 afterEach(() => { global.fetch = realFetch; delete process.env.OSINT_IG_QUERIES; });
 
 /** Udawany Instagram; `broken` = nazwy zapytań GraphQL, które IG „odrzuca”. */
-function fakeIg({ broken = [], rateLimitPublic = false } = {}) {
+function fakeIg({ broken = [], rateLimitPublic = false, rateLimitPage = false } = {}) {
   global.fetch = async (url, opts = {}) => {
     const u = String(url);
     if (u.includes("web_profile_info")) {
@@ -40,7 +40,10 @@ function fakeIg({ broken = [], rateLimitPublic = false } = {}) {
       seen.push(`viewer:${new URL(u).searchParams.get("query_hash")}`);
       return json({ data: { user: { id: "1", username: "pomocnicze" } } });
     }
-    if (u === "https://www.instagram.com/instagram/") { seen.push("page"); return page(); }
+    if (u === "https://www.instagram.com/instagram/") {
+      seen.push("page");
+      return rateLimitPage ? new Response("", { status: 429 }) : page();
+    }
     if (u === "https://www.instagram.com/graphql/query") {
       const name = opts.body.get("fb_api_req_friendly_name");
       seen.push(`${name}:${opts.body.get("doc_id")}`);
@@ -121,12 +124,46 @@ test("autotest używa identyfikatorów z pliku nadpisań (bez przebudowy program
   assert.deepEqual(r.config.overrides.sort(), ["profilePosts", "viewerQueryHash"]);
 });
 
-test("autotest: limit 429 przerywa sprawdzanie, kolejne zapytania nie są wysyłane", async () => {
+test("autotest: limit 429 w zapytaniu z sesją przerywa sprawdzanie, kolejne zapytania nie są wysyłane", async () => {
+  fakeIg({ rateLimitPage: true });
+  const r = await runSelftest(new Trace("t"), "instagram", session);
+  const tokens = r.checks.find((c) => c.id === "tokens");
+  assert.equal(tokens.status, "fail");
+  assert.equal(tokens.code, "IG_RATE_LIMITED");
+  assert.match(tokens.hint, /nie błąd konfiguracji/);
+  assert.deepEqual(r.checks.filter((c) => c.id === "posts" || c.id === "details").map((c) => c.status), ["skipped", "skipped"]);
+  assert.equal(seen.filter((x) => x === "page").length, 1);
+  assert.ok(!seen.some((x) => x.startsWith("Polaris")), "po limicie nie ma już zapytań GraphQL");
+  assert.equal(r.ok, false);
+});
+
+test("autotest: odmowa zapytania bez sesji (limit IP) nie blokuje sprawdzania z sesją", async () => {
   fakeIg({ rateLimitPublic: true });
   const r = await runSelftest(new Trace("t"), "instagram", session);
-  assert.equal(r.checks[0].status, "fail");
+  assert.equal(r.checks[0].id, "public");
+  assert.equal(r.checks[0].status, "warn");
   assert.equal(r.checks[0].code, "IG_RATE_LIMITED");
+  assert.match(r.checks[0].hint, /bez sesji/);
   assert.match(r.checks[0].hint, /nie błąd konfiguracji/);
-  assert.ok(r.checks.slice(1).every((c) => c.status === "skipped"));
-  assert.deepEqual(seen, ["public"]);
+  assert.deepEqual(r.checks.slice(1).map((c) => [c.id, c.status]),
+    [["whoami", "ok"], ["tokens", "ok"], ["posts", "ok"], ["details", "ok"]]);
+  assert.equal(r.ok, true);
+});
+
+test("autotest: zepsute zapytanie o posty nie psuje testu „Dane profilu” (ID profilu ze strony)", async () => {
+  fakeIg({ rateLimitPublic: true, broken: ["PolarisProfilePostsQuery"] });
+  const r = await runSelftest(new Trace("t"), "instagram", session);
+  const by = Object.fromEntries(r.checks.map((c) => [c.id, c]));
+  assert.equal(by.public.status, "warn");
+  assert.equal(by.posts.status, "fail");
+  assert.equal(by.posts.configKey, "profilePosts");
+  assert.equal(by.details.status, "ok");
+});
+
+test("autotest bez sesji: odmowa zapytania publicznego to błąd z wyjaśnieniem", async () => {
+  fakeIg({ rateLimitPublic: true });
+  const r = await runSelftest(new Trace("t"), "instagram", null);
+  assert.deepEqual(r.checks.map((c) => [c.id, c.status]), [["public", "fail"], ["session", "skipped"]]);
+  assert.match(r.checks[0].hint, /bez sesji/);
+  assert.equal(r.ok, false);
 });

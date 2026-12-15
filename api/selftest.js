@@ -7,7 +7,8 @@
  * znanym publicznym profilu i mówi, które przestało działać oraz który klucz
  * pliku ig-queries.json (patrz ig-queries.js) trzeba poprawić. Limit 429 lub
  * checkpoint przerywa dalsze sprawdzanie — kolejne zapytania tylko by go
- * przedłużyły.
+ * przedłużyły. Wyjątek: odmowa zapytania bez sesji (limit ruchu anonimowego
+ * z tego IP) nie dotyczy sesji, więc przy sesji jest tylko ostrzeżeniem.
  * -------------------------------------------------------------------------- */
 
 const { ApiError, toApiError } = require("./errors");
@@ -17,11 +18,18 @@ const {
 } = require("./instagram");
 
 const STOP_CODES = new Set(["IG_RATE_LIMITED", "IG_CHECKPOINT"]);
+// Odmowa zapytania bez sesji dotyczy tylko ruchu anonimowego z tego IP (osobny licznik
+// w igGet), więc nie wstrzymuje sprawdzania z sesją — przy sesji to tylko ostrzeżenie.
+const ANON_REFUSED = new Set(["IG_RATE_LIMITED", "IG_LOGIN_REQUIRED"]);
 // Kody, przy których zapytanie dotarło do IG, ale ten je odrzucił lub zwrócił coś
 // nieoczekiwanego — typowy objaw zmienionego identyfikatora.
 const SUSPECT_ID_CODES = new Set(["IG_BAD_RESPONSE", "IG_HTTP_ERROR", "IG_NOT_FOUND"]);
 
-function hintFor(code, configKey, cfgPath) {
+function hintFor(code, configKey, cfgPath, anonymous = false) {
+  if (anonymous && (code === "IG_RATE_LIMITED" || code === "IG_LOGIN_REQUIRED")) {
+    return "Instagram nie wpuszcza teraz zapytań bez sesji z tego adresu IP (częste w chmurze i po wielu wyszukiwaniach). " +
+      "Zapytania z sesją IG mają osobny limit — to nie błąd konfiguracji.";
+  }
   if (code === "IG_RATE_LIMITED") return "Instagram ogranicza zapytania. Odczekaj i uruchom autotest ponownie — to nie błąd konfiguracji.";
   if (code === "IG_CHECKPOINT") return "Instagram wymaga potwierdzenia konta (checkpoint). Zaloguj się na nie w przeglądarce i potwierdź.";
   if (code === "IG_SESSION_INVALID") return "Sesja wygasła lub została odrzucona. Połącz konto ponownie w widoku Sesja IG.";
@@ -44,8 +52,8 @@ async function runSelftest(trace, username, session) {
   const checks = [];
   let stopped = null;
 
-  /** Uruchamia jeden test. `fn` zwraca opis wyniku (string). */
-  const check = async (id, label, configKey, fn) => {
+  /** Uruchamia jeden test. `fn` zwraca opis wyniku (string). `anonymous` = zapytanie bez sesji. */
+  const check = async (id, label, configKey, fn, anonymous = false) => {
     const base = { id, label, configKey: configKey || null, configLabel: configKey ? QUERY_KEYS[configKey].label : null };
     if (stopped) {
       checks.push({ ...base, status: "skipped", message: `Pominięto: ${stopped}.` });
@@ -57,8 +65,10 @@ async function runSelftest(trace, username, session) {
       return value;
     } catch (e) {
       const err = toApiError(e, e && e.stage);
-      if (STOP_CODES.has(err.code)) stopped = err.code === "IG_RATE_LIMITED" ? "limit Instagrama" : "checkpoint konta";
-      checks.push({ ...base, status: "fail", code: err.code, message: err.message, hint: hintFor(err.code, configKey, cfg.path) });
+      const anonRefused = anonymous && ANON_REFUSED.has(err.code);
+      if (STOP_CODES.has(err.code) && !anonRefused) stopped = err.code === "IG_RATE_LIMITED" ? "limit Instagrama" : "checkpoint konta";
+      checks.push({ ...base, status: anonRefused && session ? "warn" : "fail", code: err.code, message: err.message,
+        hint: hintFor(err.code, configKey, cfg.path, anonymous) });
       return null;
     }
   };
@@ -70,7 +80,7 @@ async function runSelftest(trace, username, session) {
     const u = await fetchWebInfoProfile(trace, username, null);
     const followers = u.edge_followed_by?.count;
     return { value: u, detail: `@${u.username}${followers != null ? ` · ${followers.toLocaleString("pl-PL")} obserwujących` : ""}` };
-  });
+  }, true);
 
   if (!session) {
     checks.push({ id: "session", label: "Zapytania z sesją IG", configKey: null, configLabel: null, status: "skipped",
@@ -91,11 +101,13 @@ async function runSelftest(trace, username, session) {
       return { value: tk, detail: "fb_dtsg i lsd obecne" };
     });
     if (!tokens && !stopped) stopped = "brak tokenów strony";
-    let ownerId = anon?.id || null;
+    // ID profilu znamy już ze strony (tokens.profileId): zepsute zapytanie o posty nie może pociągnąć za sobą
+    // testu „Dane profilu” — jedna zmiana po stronie IG ma dawać jeden czerwony wiersz.
+    let ownerId = anon?.id || tokens?.profileId || null;
     await check("posts", "Posty profilu (GraphQL)", "profilePosts", async () => {
       const edges = await readProfilePosts(trace, username, session, tokens);
       const owner = edges.map((e) => e.node?.user).find((u) => u?.username?.toLowerCase() === username.toLowerCase());
-      ownerId = ownerId || owner?.pk || owner?.id || tokens.profileId || null;
+      ownerId = ownerId || owner?.pk || owner?.id || null;
       return { detail: `${edges.length} postów` };
     });
     await check("details", "Dane profilu (GraphQL)", "profilePageContent", async () => {

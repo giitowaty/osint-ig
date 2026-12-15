@@ -5,7 +5,7 @@
 1. Otwórz chrome://extensions lub edge://extensions i włącz tryb programisty.
 2. Wybierz „Wczytaj rozpakowane” i wskaż folder extension/.
 3. Jeśli rozszerzenie jest już zainstalowane, kliknij jego przycisk odświeżenia.
-   Wersja 0.3.1 wymaga uprawnienia do lokalnego adresu 127.0.0.1.
+   Od wersji 0.3.1 rozszerzenie wymaga uprawnienia do lokalnego adresu 127.0.0.1.
 
 ## Połączenie jednym kliknięciem
 
@@ -15,6 +15,10 @@
 
 Aplikacja odbierze sesję, przejdzie do widoku Sesja IG i sprawdzi konto na
 Instagramie. Rozszerzenie pokaże „Połączono” dopiero po udanej weryfikacji.
+Wersja 0.3.2 rozpoznaje zalogowane konto tak samo jak aplikacja: najpierw
+users/{id}/info, potem accounts/current_user, a stare zapytanie web viewer
+(query_hash, wycofane przez Instagram) zostało tylko jako ostatnia próba.
+Odpowiedź HTML zamiast JSON przechodzi do następnej metody.
 Nie trzeba kopiować ciasteczek ani wklejać ich ręcznie. Jeżeli Instagram odrzuci
 sesję, szczegóły są w aplikacji. Uruchom tylko jedną instancję OSINT-IG.
 
