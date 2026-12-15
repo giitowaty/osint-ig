@@ -1,5 +1,6 @@
 import * as React from "react"
-import { MoonIcon, PanelBottomCloseIcon, PanelBottomOpenIcon, SunIcon, XIcon } from "lucide-react"
+import { MoonIcon, PanelBottomCloseIcon, PanelBottomOpenIcon, SearchIcon, SunIcon, XIcon } from "lucide-react"
+import { useDefaultLayout } from "react-resizable-panels"
 
 import { JobsList, LogStream } from "@/components/activity"
 import { AppSidebar } from "@/components/app-sidebar"
@@ -23,18 +24,61 @@ import { useEngineBridge } from "@/hooks/use-engine"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useHashRoute } from "@/hooks/use-hash-route"
 import { getState, setDockOpen, useStore, type View } from "@/lib/store"
-import { ActivityView } from "@/views/activity-view"
-import { AudienceView } from "@/views/audience-view"
-import { CompareView } from "@/views/compare-view"
-import { ContentView } from "@/views/content-view"
-import { EmulatorView } from "@/views/emulator-view"
-import { InfluenceView } from "@/views/influence-view"
-import { NetworkView } from "@/views/network-view"
 import { OverviewView } from "@/views/overview-view"
-import { PeopleView } from "@/views/people-view"
-import { WatchView } from "@/views/watch-view"
-import { SessionView } from "@/views/session-view"
-import { ToolsView } from "@/views/tools-view"
+
+/*
+ * Szybki start: w głównej paczce jest tylko widok startowy (Przegląd). Pozostałe
+ * widoki — razem z ciężkimi bibliotekami (recharts, silnik grafu) — ładują się
+ * osobno. Po pierwszym renderze dociągamy je w tle, więc przełączanie zostaje
+ * natychmiastowe, a start nie czeka na kod, którego jeszcze nie widać.
+ */
+type LazyView = Exclude<View, "overview">
+const imports: Record<LazyView, () => Promise<React.ComponentType>> = {
+  content: () => import("@/views/content-view").then((m) => m.ContentView),
+  audience: () => import("@/views/audience-view").then((m) => m.AudienceView),
+  network: () => import("@/views/network-view").then((m) => m.NetworkView),
+  influence: () => import("@/views/influence-view").then((m) => m.InfluenceView),
+  activity: () => import("@/views/activity-view").then((m) => m.ActivityView),
+  session: () => import("@/views/session-view").then((m) => m.SessionView),
+  tools: () => import("@/views/tools-view").then((m) => m.ToolsView),
+  compare: () => import("@/views/compare-view").then((m) => m.CompareView),
+  emulator: () => import("@/views/emulator-view").then((m) => m.EmulatorView),
+  people: () => import("@/views/people-view").then((m) => m.PeopleView),
+  watch: () => import("@/views/watch-view").then((m) => m.WatchView),
+}
+
+// Widoki już pobrane renderujemy wprost: React.lazy przy pierwszym renderze zawsze
+// pokazuje fallback i trzyma go ≥300 ms, nawet gdy kod jest gotowy.
+const loadedViews: Partial<Record<LazyView, React.ComponentType>> = {}
+const loaders = Object.fromEntries(
+  (Object.keys(imports) as LazyView[]).map((k) => [k, () => imports[k]().then((c) => { loadedViews[k] = c; return c })])
+) as Record<LazyView, () => Promise<React.ComponentType>>
+
+const LAZY_VIEWS = Object.fromEntries(
+  (Object.keys(loaders) as LazyView[]).map((k) => [k, React.lazy(() => loaders[k]().then((c) => ({ default: c })))])
+) as Record<LazyView, React.LazyExoticComponent<React.ComponentType>>
+
+/** Dociąga kod pozostałych widoków, gdy przeglądarka jest bezczynna. */
+function usePrefetchViews() {
+  React.useEffect(() => {
+    const run = () => { for (const load of Object.values(loaders)) void load().catch(() => {}) }
+    if ("requestIdleCallback" in window) {
+      const id = window.requestIdleCallback(run, { timeout: 3000 })
+      return () => window.cancelIdleCallback(id)
+    }
+    const id = setTimeout(run, 1500)
+    return () => clearTimeout(id)
+  }, [])
+}
+
+function ViewFallback() {
+  return (
+    <div className="flex h-full items-center justify-center text-muted-foreground" role="status">
+      <Spinner className="size-5" />
+      <span className="sr-only">Ładowanie widoku…</span>
+    </div>
+  )
+}
 
 const VIEW_TITLE: Record<View, string> = {
   overview: "Przegląd",
@@ -123,6 +167,9 @@ function TopBar({ onCommand }: { onCommand: () => void }) {
       <Button variant="outline" size="xs" onClick={onCommand} className="hidden gap-2 sm:inline-flex">
         Szukaj <Kbd>Ctrl K</Kbd>
       </Button>
+      <Button variant="outline" size="icon-sm" onClick={onCommand} className="sm:hidden" aria-label="Analizuj kolejny profil">
+        <SearchIcon />
+      </Button>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -177,36 +224,25 @@ function Dock() {
 
 function CurrentView() {
   const view = useStore((s) => s.view)
-  switch (view) {
-    case "overview":
-      return <OverviewView />
-    case "content":
-      return <ContentView />
-    case "audience":
-      return <AudienceView />
-    case "network":
-      return <NetworkView />
-    case "influence":
-      return <InfluenceView />
-    case "activity":
-      return <ActivityView />
-    case "session":
-      return <SessionView />
-    case "tools":
-      return <ToolsView />
-    case "compare":
-      return <CompareView />
-    case "emulator":
-      return <EmulatorView />
-    case "people":
-      return <PeopleView />
-    case "watch":
-      return <WatchView />
-  }
+  // Wybór ustalany raz na wejście w widok (rodzic ma key={view}): przeskok z wersji
+  // lazy na gotową w trakcie pracy przemontowałby widok i zgubił jego stan.
+  const [Ready] = React.useState(() => (view === "overview" ? undefined : loadedViews[view]))
+  if (view === "overview") return <OverviewView />
+  if (Ready) return <Ready />
+  const Lazy = LAZY_VIEWS[view]
+  return (
+    <React.Suspense fallback={<ViewFallback />}>
+      <Lazy />
+    </React.Suspense>
+  )
 }
 
 export default function App() {
   const [cmdOpen, setCmdOpen] = React.useState(false)
+  // Pamiętaj wysokość panelu „Na żywo” między sesjami — domyślne 22% bywa za
+  // niskie dla długich logów, ale jeśli kto przesunie uchwyt, nie ma wracać
+  // do tego samego ucinającego rozmiaru po każdym starcie.
+  const { defaultLayout: dockLayout, onLayoutChanged: onDockLayoutChanged } = useDefaultLayout({ id: "osint-main-split" })
   const dockOpen = useStore((s) => s.dockOpen)
   const view = useStore((s) => s.view)
   const active = useStore((s) => s.active)
@@ -214,6 +250,7 @@ export default function App() {
   useHashRoute()
   useCookiePaste()
   useExtensionBridge()
+  usePrefetchViews()
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -249,12 +286,17 @@ export default function App() {
         <TopBar onCommand={() => setCmdOpen(true)} />
         <div className="min-h-0 flex-1">
           {dockOpen && view !== "activity" ? (
-            <ResizablePanelGroup orientation="vertical" id="osint-main-split">
-              <ResizablePanel defaultSize="70%" minSize="30%">
+            <ResizablePanelGroup
+              orientation="vertical"
+              id="osint-main-split"
+              defaultLayout={dockLayout}
+              onLayoutChanged={onDockLayoutChanged}
+            >
+              <ResizablePanel id="main" defaultSize="78%" minSize="30%">
                 {main}
               </ResizablePanel>
               <ResizableHandle withHandle />
-              <ResizablePanel defaultSize="30%" minSize="12%" maxSize="70%">
+              <ResizablePanel id="dock" defaultSize="22%" minSize="12%" maxSize="70%">
                 <ErrorBoundary scope="Panel aktywności">
                   <Dock />
                 </ErrorBoundary>

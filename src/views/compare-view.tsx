@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { contentSummary, fmt, fmtCompact, ratio } from "@/lib/analysis"
+import { contentSummary, fmt, fmtCompact, fmtFixed, ratio } from "@/lib/analysis"
 import { navigate, useStore, type ProfileEntry } from "@/lib/store"
 import { cn } from "@/lib/utils"
 import { ListPager } from "@/components/list-pager"
@@ -31,13 +31,13 @@ const METRICS: Metric[] = [
   { key: "followers", label: "Obserwujący", better: "high", value: (e) => statsOf(e).followers, show: (v) => fmt(v) },
   { key: "following", label: "Obserwuje", better: null, value: (e) => statsOf(e).following, show: (v) => fmt(v) },
   { key: "posts", label: "Posty", better: "high", value: (e) => statsOf(e).posts, show: (v) => fmt(v) },
-  { key: "ratio", label: "Ratio", better: "high", value: (e) => ratio(statsOf(e)), show: (v) => (v == null ? "—" : v.toFixed(2)) },
+  { key: "ratio", label: "Ratio", better: "high", value: (e) => ratio(statsOf(e)), show: (v) => (v == null ? "—" : fmtFixed(v, 2)) },
   {
     key: "er",
     label: "Zaangażowanie",
     better: "high",
     value: (e) => (e.data ? contentSummary(e.data)?.engagement ?? null : null),
-    show: (v) => (v == null ? "—" : `${v.toFixed(2)}%`),
+    show: (v) => (v == null ? "—" : `${fmtFixed(v, 2)}%`),
   },
   {
     key: "likes",
@@ -58,7 +58,7 @@ const METRICS: Metric[] = [
     label: "Post co (dni)",
     better: "low",
     value: (e) => (e.data ? contentSummary(e.data)?.cadenceDays ?? null : null),
-    show: (v) => (v == null ? "—" : v.toFixed(1)),
+    show: (v) => (v == null ? "—" : fmtFixed(v, 1)),
   },
   {
     key: "conn",
@@ -261,10 +261,10 @@ export function CompareView() {
             <BarChart data={erData} margin={{ left: 4, right: 4, top: 8 }}>
               <CartesianGrid vertical={false} stroke="var(--grid-line)" />
               <XAxis dataKey="name" tickLine={false} axisLine={false} tickMargin={8} interval={0} />
-              <YAxis tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => `${v.toFixed(1)}%`} />
+              <YAxis tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => `${fmtFixed(v, 1)}%`} />
               <ChartTooltip
                 cursor={{ fill: "var(--muted)" }}
-                content={<ChartTooltipContent formatter={(v) => <span className="tnum font-medium">{Number(v).toFixed(2)}%</span>} hideIndicator />}
+                content={<ChartTooltipContent formatter={(v) => <span className="tnum font-medium">{fmtFixed(Number(v), 2)}%</span>} hideIndicator />}
               />
               <Bar dataKey="value" fill="var(--color-value)" radius={[4, 4, 0, 0]} maxBarSize={48} />
             </BarChart>

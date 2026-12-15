@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { useNow } from "@/hooks/use-now"
 import { diagnosticText } from "@/lib/api"
-import { fmtMs } from "@/lib/analysis"
+import { fmtFixed, fmtMs } from "@/lib/analysis"
 import { openExternal } from "@/lib/runtime"
 import type { JobStep } from "@/lib/store"
 import type { ApiErrorBody } from "@/lib/types"
@@ -161,7 +161,7 @@ export function ErrorPanel({
                       </Badge>
                     )}
                     {u.ms != null && <span className="tnum text-muted-foreground">{fmtMs(u.ms)}</span>}
-                    {u.bytes != null && <span className="tnum text-muted-foreground">{(u.bytes / 1024).toFixed(1)} kB</span>}
+                    {u.bytes != null && <span className="tnum text-muted-foreground">{fmtFixed(u.bytes / 1024, 1)} kB</span>}
                     {u.authenticated != null && (
                       <span className="text-muted-foreground">{u.authenticated ? "z sesją IG" : "bez sesji"}</span>
                     )}

@@ -1,6 +1,39 @@
 /* Analiza heurystyczna profilu po stronie klienta (wnioski, treści, eksport). */
 
-import type { Post, Profile, ProfilePayload } from "./types"
+import { parseBio } from "./bio"
+import type { Audience, FollowerPerson, Post, Profile, ProfilePayload } from "./types"
+
+/** Polska odmiana liczebnika: 1 link, 2–4 linki, 5+ linków (12–14 też „linków”). */
+export function plural(n: number, one: string, few: string, many: string): string {
+  if (n === 1) return one
+  const d = n % 10, h = n % 100
+  return d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many
+}
+
+/** Minimalna liczba osób z listy, od której szacunek ma sens. */
+export const FOLLOWER_SAMPLE_MIN = 20
+
+/**
+ * Szacunek płci z pobranej listy obserwujących (nazwa wyświetlana → słownik imion).
+ * Większa próbka niż podgląd komentarzy, ale nadal szacunek: lista to fragment
+ * obserwujących, a wiele kont nie ma imienia w nazwie. null, gdy próbka za mała.
+ */
+export function followerGender(info: Record<string, FollowerPerson> | undefined): Audience | null {
+  const people = Object.entries(info ?? {})
+  if (people.length < FOLLOWER_SAMPLE_MIN) return null
+  let female = 0, male = 0, unknown = 0
+  for (const [, p] of people) {
+    if (p.gender === "female") female++
+    else if (p.gender === "male") male++
+    else unknown++
+  }
+  // Do weryfikacji: najpierw osoby z rozpoznaną płcią, potem reszta.
+  const sample = people
+    .map(([username, p]) => ({ username, fullName: p.fullName, gender: p.gender, confidence: p.confidence }))
+    .sort((a, b) => Number(a.gender === "unknown") - Number(b.gender === "unknown"))
+    .slice(0, 80)
+  return { available: true, sampleSize: people.length, female, male, unknown, sample, source: "nazwy wyświetlane z pobranej listy obserwujących" }
+}
 
 const nf = new Intl.NumberFormat("pl-PL")
 const nfCompact = new Intl.NumberFormat("pl-PL", { notation: "compact", maximumFractionDigits: 1 })
@@ -15,9 +48,14 @@ export function fmtCompact(n: number | null | undefined): string {
   return Math.abs(n) < 10000 ? nf.format(n) : nfCompact.format(n)
 }
 
+export function fmtFixed(n: number | null | undefined, digits: number): string {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return "—"
+  return new Intl.NumberFormat("pl-PL", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(Number(n))
+}
+
 export function fmtMs(ms: number | undefined | null): string {
   if (ms == null) return ""
-  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`
+  return ms < 1000 ? `${ms} ms` : `${fmtFixed(ms / 1000, ms < 10000 ? 2 : 1)} s`
 }
 
 export function fmtTime(at: number): string {
@@ -79,7 +117,7 @@ export function insights(p: Profile, stats: Stats): Insight[] {
       text = "obserwuje więcej kont, niż samo ma obserwujących (typowe dla kont prywatnych, nowych lub botów)"
       tone = "warn"
     }
-    out.push({ key: "ratio", title: `Ratio ${r.toFixed(2)}`, text, tone })
+    out.push({ key: "ratio", title: `Ratio ${fmtFixed(r, 2)}`, text, tone })
   }
   if (stats.posts != null) {
     const n = stats.posts
@@ -121,11 +159,18 @@ export function insights(p: Profile, stats: Stats): Insight[] {
       tone: "neutral",
     })
   }
+  const bio = parseBio(p)
+  const found = [
+    bio.links.length && `${bio.links.length} ${plural(bio.links.length, "link", "linki", "linków")}`,
+    bio.emails.length && "e-mail",
+    bio.phones.length && "telefon",
+    bio.mentions.length && `${bio.mentions.length} ${plural(bio.mentions.length, "wzmianka", "wzmianki", "wzmianek")}`,
+  ].filter(Boolean)
   out.push({
     key: "bio",
-    title: p.bio ? "Bio wypełnione" : "Puste bio",
-    text: p.externalUrl ? "w bio jest link zewnętrzny" : p.bio ? "bez linku zewnętrznego" : "brak opisu profilu",
-    tone: p.bio ? "neutral" : "warn",
+    title: p.bio ? "Bio wypełnione" : bio.links.length ? "Bio bez opisu" : "Puste bio",
+    text: found.length ? `w bio: ${found.join(", ")} (szczegóły niżej)` : p.bio ? "bez linków i kontaktu" : "brak opisu profilu",
+    tone: p.bio || bio.links.length ? "neutral" : "warn",
   })
   return out
 }
@@ -206,14 +251,14 @@ export function exportText(data: ProfilePayload): string {
   if (p.category) L.push(`Kategoria IG: ${p.category}`)
   L.push(`Obserwujący: ${fmt(p.followers)} | Obserwuje: ${fmt(p.following)} | Posty: ${fmt(p.posts)}`)
   const r = ratio(p)
-  if (r !== null) L.push(`Ratio: ${r.toFixed(2)}`)
+  if (r !== null) L.push(`Ratio: ${fmtFixed(r, 2)}`)
   if (c?.classification)
     L.push(`Klasyfikacja: ${c.classification.primary} [${c.classification.labels.map((l) => l.label).join(", ")}]`)
   if (s) {
     L.push("")
     L.push(`Treści (${s.count} ost. postów): ${s.typeCounts.image} zdjęć, ${s.typeCounts.video} wideo, ${s.typeCounts.carousel} karuzel`)
-    if (s.engagement != null) L.push(`Zaangażowanie: ${s.engagement.toFixed(2)}% (${engagementLabel(s.engagement)})`)
-    if (s.cadenceDays != null) L.push(`Częstotliwość: co ~${s.cadenceDays.toFixed(1)} dnia`)
+    if (s.engagement != null) L.push(`Zaangażowanie: ${fmtFixed(s.engagement, 2)}% (${engagementLabel(s.engagement)})`)
+    if (s.cadenceDays != null) L.push(`Częstotliwość: co ~${fmtFixed(s.cadenceDays, 1)} dnia`)
     if (s.topTags.length) L.push(`Hashtagi: ${s.topTags.map((t) => "#" + t.tag).join(" ")}`)
   }
   if (c?.topics?.topics?.length)
