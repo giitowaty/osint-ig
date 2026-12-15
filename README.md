@@ -290,6 +290,7 @@ npm run desktop:dev    # aplikacja desktop w trybie deweloperskim
 npm run desktop:build  # instalatory → src-tauri/target/release/bundle/{msi,nsis}
 npm run build:exe      # pełny proces: testy + build + test .exe + release/ (lub dwuklik build-exe.bat)
 npm test               # testy backendu (bez sieci) + vitest (graf, eksport)
+npm run test:live      # test na żywo: prawdziwy Instagram z Twoją sesją, raport z analizą
 ```
 
 Launchery `start-windows.bat` / `start-macos.command` / `start-linux.sh` przy pierwszym
@@ -320,6 +321,35 @@ w pliku JSON — bez przebudowy i bez restartu programu:
 
 Nowy `doc_id` znajdziesz w przeglądarce: zalogowany instagram.com → DevTools →
 Sieć → filtr „graphql” → otwórz profil → zapytanie o nazwie z autotestu → pole `doc_id`.
+
+Gdy Instagram odmówi zapytaniu **bez sesji** (limit adresu IP, częsty w chmurze),
+autotest oznacza je ostrzeżeniem i dalej sprawdza zapytania z sesją: mają one
+osobny limit, więc taka odmowa nie jest błędem konfiguracji.
+
+### Test na żywo (`npm run test:live`)
+
+Jedna komenda sprawdza cały program na prawdziwym Instagramie i kończy się
+raportem z analizą: co nie działa i czyja to wina (program, Instagram, sesja, sieć).
+Na końcu pisze **„DZIAŁA GIT ✅”** albo listę problemów z opisem, co zrobić.
+
+```bash
+npm run test:live                         # sesja z rozszerzenia: kliknij w nim „Połącz z aplikacją OSINT-IG”
+npm run test:live -- --firefox            # sesja z Firefoksa na tym komputerze
+npm run test:live -- --cookie-file=PLIK   # ciasteczka z pliku (format jak w widoku Sesja IG)
+npm run test:live -- --anon               # tylko zapytania bez sesji
+```
+
+- Sprawdza: konto sesji, autotest zapytań, analizę własnego profilu (z sesją) i
+  publicznego bez sesji, listy obserwujących i obserwowanych, rolki i ich
+  polubienia, „Zmiany obserwujących” (sprawdzenie, pliki HTML/PDF, porównanie),
+  magazyn danych.
+- Tylko odczyt, ok. 30 zapytań do IG z przerwą 12 s między krokami (`--pause=…`).
+  Limit IG, checkpoint albo odrzucona sesja zatrzymują dalsze kroki z sesją.
+- Ciasteczka nie trafiają do raportu, logów ani plików. Nazwa własnego konta jest
+  maskowana (`--no-mask` ją pokazuje), a z list osób raport podaje tylko liczby.
+- Raport testowy „Zmian obserwujących” jest na końcu usuwany (`--keep-report` go zostawia).
+- Wynik: na ekranie i w `~/.osint-ig/test-na-zywo/raport-….md`. Przy odbiorze sesji
+  z rozszerzenia zamknij kartę aplikacji, inaczej to ona przejmie sesję.
 
 ### Endpointy API
 

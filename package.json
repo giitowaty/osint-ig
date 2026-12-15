@@ -11,6 +11,7 @@
     "start": "node api/server.js",
     "serve": "npm run build && npm start",
     "test": "node api/test.js && node --test api/extension-bridge.check.cjs api/session.check.cjs api/profile.check.cjs api/followers.check.cjs api/server-security.check.cjs api/selftest.check.cjs api/reels.check.cjs api/android.check.cjs api/emu-schedule.check.cjs api/reel-ai.check.cjs api/reel-groups.check.cjs api/db.check.cjs api/watch.check.cjs && vitest run",
+    "test:live": "node scripts/live-test.mjs",
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "format": "prettier --write \"src/**/*.{ts,tsx}\"",
