@@ -34,17 +34,32 @@ async function igHeaders() {
   return h;
 }
 
+/**
+ * Konto zalogowane w przeglądarce. Instagram wycofał stare zapytanie query_hash
+ * (dla zalogowanej sesji przekierowuje na stronę główną), więc najpierw
+ * users/{id}/info, potem current_user, a stare zapytanie zostaje tylko jako
+ * ostatnia próba — ta sama kolejność co w aplikacji (api/instagram.js).
+ */
 async function whoami() {
-  try {
-    // Stare GraphQL query_hash jest wycofane przez Instagrama i przy zalogowanej
-    // sesji zwraca stronę główną zamiast danych — current_user to żywy endpoint
-    // używany przez samą stronę IG przy edycji profilu.
-    const r = await fetch("https://www.instagram.com/api/v1/accounts/current_user/?edit=true",
-      { headers: await igHeaders(), credentials: "include" });
-    if (!r.ok) return "";
-    const j = await r.json();
-    return (j && j.user && j.user.username) || "";
-  } catch { return ""; }
+  const id = await getCookie("ds_user_id");
+  const methods = [];
+  if (/^\d+$/.test(id)) {
+    methods.push({ url: "https://www.instagram.com/api/v1/users/" + id + "/info/",
+      pick: (j) => (j && j.user && String(j.user.pk || j.user.id) === id ? j.user : null) });
+  }
+  methods.push({ url: "https://www.instagram.com/api/v1/accounts/current_user/?edit=true",
+    pick: (j) => j && j.user });
+  methods.push({ url: "https://www.instagram.com/graphql/query/?query_hash=d6f4427fbe92d846298cf93df0b937d3&variables=%7B%7D",
+    pick: (j) => j && j.data && j.data.user });
+  for (const m of methods) {
+    try {
+      const r = await fetch(m.url, { headers: await igHeaders(), credentials: "include" });
+      if (!r.ok) continue;
+      const u = m.pick(await r.json());
+      if (u && u.username) return String(u.username);
+    } catch { /* np. przekierowanie na stronę HTML zamiast JSON: następna metoda */ }
+  }
+  return "";
 }
 
 async function resolveId(username) {

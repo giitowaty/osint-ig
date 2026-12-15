@@ -108,3 +108,50 @@ test("popup Connect sends a session locally, confirms verification and explains 
     assert.equal(element("connect").disabled, false);
   }
 });
+
+test("popup shows the logged-in account: users/info, then current_user, then the old viewer query", async () => {
+  const IG = "https://www.instagram.com";
+  const json = (body) => ({ ok: true, json: async () => body });
+  const html = () => ({ ok: true, json: async () => { throw new SyntaxError("Unexpected token <"); } });
+  const scenarios = [
+    { name: "users/info", expect: "zalogowano jako @konto_a", calls: 1,
+      reply: (url) => url.includes("/users/42/info/") ? json({ user: { pk: 42, username: "konto_a" } }) : null },
+    { name: "users/info 404 → current_user", expect: "zalogowano jako @konto_b", calls: 2,
+      reply: (url) => url.includes("/users/42/info/") ? { ok: false, status: 404, json: async () => ({}) }
+        : url.includes("/accounts/current_user/") ? json({ user: { pk: 42, username: "konto_b" } }) : null },
+    { name: "foreign account and HTML page → old viewer query", expect: "zalogowano jako @konto_c", calls: 3,
+      reply: (url) => url.includes("/users/42/info/") ? json({ user: { pk: 7, username: "ktos_inny" } })
+        : url.includes("/accounts/current_user/") ? html()
+          : url.includes("query_hash=") ? json({ data: { user: { username: "konto_c" } } }) : null },
+    { name: "every method fails", expect: "nie zalogowano na Instagramie", calls: 3,
+      reply: () => ({ ok: false, status: 302, json: async () => ({}) }) },
+  ];
+  for (const s of scenarios) {
+    const elements = new Map();
+    const element = (id) => {
+      if (!elements.has(id)) elements.set(id, { textContent: "", value: "", disabled: false, addEventListener() {} });
+      return elements.get(id);
+    };
+    const calls = [];
+    const context = vm.createContext({
+      document: { getElementById: element },
+      chrome: { runtime: { id: "a".repeat(32) }, cookies: {
+        get: async ({ name }) => ({ ds_user_id: { value: "42" }, csrftoken: { value: "csrf" } })[name] || null,
+        getAll: async () => [],
+      } },
+      fetch: async (url, options) => {
+        assert.ok(url.startsWith(IG + "/"), `${s.name}: tylko instagram.com`);
+        assert.equal(options.credentials, "include");
+        assert.equal(options.headers["x-csrftoken"], "csrf");
+        calls.push(url);
+        return s.reply(url) || { ok: false, status: 404, json: async () => ({}) };
+      },
+      setTimeout, AbortSignal, Date, btoa, encodeURIComponent, unescape,
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../extension/popup.js"), "utf8"), context);
+    for (let i = 0; i < 50 && !element("who").textContent; i++) await new Promise((r) => setImmediate(r));
+    assert.equal(element("who").textContent, s.expect, s.name);
+    assert.equal(calls.length, s.calls, `${s.name}: liczba zapytań`);
+    assert.ok(calls[0].includes("/api/v1/users/42/info/"), `${s.name}: najpierw users/{ds_user_id}/info`);
+  }
+});
