@@ -7,6 +7,7 @@
  * rodzaj wpływu: hub / bridge / connector / peripheral.
  * -------------------------------------------------------------------------- */
 
+import { parseBio } from "./bio"
 import type { ProfileEntry } from "./store"
 
 export type NodeKind = "analyzed" | "account" | "hashtag"
@@ -92,6 +93,8 @@ export function buildGraph(profiles: ProfileEntry[], opts: GraphOptions): GraphM
       else edge(u, id, kind, w)
     }
     for (const c of p.data?.connections ?? []) ref(c.username, c.count || 1, "ref")
+    // Konta wspomniane w bio (np. „współpraca: @marka”) to też powiązanie.
+    if (p.data?.profile) for (const m of parseBio(p.data.profile).mentions) ref(m, 1, "ref")
     if (opts.lists) {
       for (const f of p.following ?? []) ref(f, 1, "following")
       for (const f of p.followers ?? []) ref(f, 1, "follower")
@@ -214,7 +217,7 @@ export function degreeCentrality(g: GraphModel): Map<string, number> {
   // Jak networkx (DiGraph): para kierunkowa liczona raz, niezależnie od rodzaju relacji.
   const seen = new Set<string>()
   for (const e of g.edges) {
-    const key = `${e.source} ${e.target}`
+    const key = `${e.source}\u0000${e.target}`
     if (seen.has(key)) continue
     seen.add(key)
     d.set(e.source, d.get(e.source)! + 1)

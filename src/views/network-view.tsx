@@ -14,7 +14,7 @@ import {
   XIcon,
 } from "lucide-react"
 
-import { BubbleChart } from "@/components/bubble-chart"
+import { BubbleChart, type BubbleChartHandle } from "@/components/bubble-chart"
 import { ForceGraph, type ForceGraphHandle } from "@/components/force-graph"
 import { IgImage } from "@/components/ig-image"
 import { Badge } from "@/components/ui/badge"
@@ -37,11 +37,12 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useCoarsePointer } from "@/hooks/use-mobile"
 import { analyze, applyPastedList, fetchList, fetchListsForAll } from "@/lib/actions"
-import { fmtCompact } from "@/lib/analysis"
-import { cypher, downloadDataUrl, downloadText, edgesCsv, gexf, nodeLink, nodesCsv } from "@/lib/exporters"
+import { fmtCompact, fmtFixed } from "@/lib/analysis"
+import { cypher, downloadBlob, downloadText, edgesCsv, gexf, nodeLink, nodesCsv } from "@/lib/exporters"
 import { buildGraph, communities, communityCount, graphPreview, rankInfluential, INFLUENCE_LABEL, type GraphModel } from "@/lib/graph"
-import { navigate, setAutoLists, useStore, type ProfileEntry } from "@/lib/store"
+import { hasAnySession, log, navigate, setAutoLists, useStore, type ProfileEntry } from "@/lib/store"
 import { cn } from "@/lib/utils"
 
 export function useGraphModel(opts: { hashtags: boolean; lists: boolean; minSources: number; focus?: string | null }) {
@@ -83,16 +84,51 @@ function Legend({ hashtags, lists }: { hashtags: boolean; lists: boolean }) {
 
 function ExportMenu({
   model,
+  shown,
   graphRef,
-  canPng,
+  bubblesRef,
+  mode,
 }: {
   model: GraphModel
+  /** Model faktycznie narysowany (przy dużej sieci: widok skupiony). */
+  shown: GraphModel
   graphRef: React.RefObject<ForceGraphHandle | null>
-  canPng: boolean
+  bubblesRef: React.RefObject<BubbleChartHandle | null>
+  mode: "graph" | "bubbles"
 }) {
   const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")
   const large = model.nodes.length > 400 || model.edges.length > 4000
   const rank = () => large ? [] : rankInfluential(model)
+  const pl = (n: number) => n.toLocaleString("pl-PL")
+  const savePng = async (kind: "full" | "view" | "bubbles") => {
+    const partial = shown.nodes.length < model.nodes.length
+    const when = new Date().toLocaleString("pl-PL")
+    try {
+      let png
+      if (kind === "bubbles") {
+        const b = bubblesRef.current
+        if (!b) return
+        // Bąbelki pokazują największe 120 powiązanych kont (bez profili analizowanych).
+        const related = shown.nodes.filter((n) => n.kind !== "analyzed").length
+        const drawn = Math.min(120, related)
+        png = await b.toPng(`OSINT-IG · bąbelki powiązanych kont · ${pl(drawn)}` +
+          (drawn < related ? ` największych z ${pl(related)}` : " kont") + ` · wielkość = liczba wystąpień · ${when}`)
+      } else {
+        const g = graphRef.current
+        if (!g) return
+        const caption = `OSINT-IG · graf powiązań · ${pl(shown.nodes.length)} węzłów` +
+          (partial ? ` z ${pl(model.nodes.length)} (widok skupiony)` : "") +
+          ` · ${pl(shown.edges.length)} powiązań · ${when}`
+        png = kind === "full" ? await g.toPngFull(caption) : await g.toPng()
+      }
+      if (!png) throw new Error("Przeglądarka nie utworzyła obrazu (zbyt duże płótno albo brak pamięci).")
+      const name = `osint-ig-${kind === "bubbles" ? "babelki" : kind === "full" ? "graf-caly" : "graf-widok"}-${stamp()}.png`
+      downloadBlob(name, png.blob)
+      log("ok", "app", `Zapisano ${name}: ${png.width}×${png.height} px, ${fmtFixed(png.blob.size / 1024 / 1024, 1)} MB.`)
+    } catch (e) {
+      log("error", "app", `Eksport ${kind === "bubbles" ? "bąbelków" : "grafu"} do PNG nie powiódł się.`, { detail: e instanceof Error ? e.message : String(e) })
+    }
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -104,16 +140,23 @@ function ExportMenu({
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Obraz</DropdownMenuLabel>
-          <DropdownMenuItem
-            disabled={!canPng}
-            onSelect={() => {
-              const url = graphRef.current?.toPng()
-              if (url) downloadDataUrl(`osint-ig-graf-${stamp()}.png`, url)
-            }}
-          >
-            <ImageIcon />
-            PNG (aktualny widok)
-          </DropdownMenuItem>
+          {mode === "graph" ? (
+            <>
+              <DropdownMenuItem onSelect={() => void savePng("full")}>
+                <ImageIcon />
+                PNG — cały graf (wysoka rozdzielczość)
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void savePng("view")}>
+                <ImageIcon />
+                PNG — aktualny widok
+              </DropdownMenuItem>
+            </>
+          ) : (
+            <DropdownMenuItem onSelect={() => void savePng("bubbles")}>
+              <ImageIcon />
+              PNG — bąbelki (wysoka rozdzielczość)
+            </DropdownMenuItem>
+          )}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
@@ -150,7 +193,7 @@ function ExportMenu({
 function ListsSheet() {
   const order = useStore((s) => s.order)
   const profiles = useStore((s) => s.profiles)
-  const cookie = useStore((s) => s.session.cookie)
+  const cookie = useStore(hasAnySession)
   const account = useStore((s) => s.session.account)
   const autoLists = useStore((s) => s.autoLists)
   const [acc, setAcc] = React.useState(order[0] ?? "")
@@ -313,11 +356,11 @@ function Inspector({ id, model, onClose }: { id: string; model: GraphModel; onCl
         <dt className="text-muted-foreground">Ranking wpływu</dt>
         <dd className="tnum text-right">{r >= 0 ? `#${r + 1} / ${rank.length}` : "—"}</dd>
         <dt className="text-muted-foreground">Wynik</dt>
-        <dd className="tnum text-right">{inf ? inf.score.toFixed(3) : "—"}</dd>
+        <dd className="tnum text-right">{inf ? fmtFixed(inf.score, 3) : "—"}</dd>
         <dt className="text-muted-foreground">PageRank</dt>
-        <dd className="tnum text-right">{inf ? inf.pagerank.toFixed(4) : "—"}</dd>
+        <dd className="tnum text-right">{inf ? fmtFixed(inf.pagerank, 4) : "—"}</dd>
         <dt className="text-muted-foreground">Pośredniość</dt>
-        <dd className="tnum text-right">{inf ? inf.betweenness.toFixed(4) : "—"}</dd>
+        <dd className="tnum text-right">{inf ? fmtFixed(inf.betweenness, 4) : "—"}</dd>
         <dt className="text-muted-foreground">Relacje we / wy</dt>
         <dd className="tnum text-right">
           {incoming.length} / {outgoing.length}
@@ -368,6 +411,8 @@ export function NetworkView() {
   const [query, setQuery] = React.useState("")
   const [focus, setFocus] = React.useState<string | null>(null)
   const graphRef = React.useRef<ForceGraphHandle>(null)
+  const bubblesRef = React.useRef<BubbleChartHandle>(null)
+  const coarsePointer = useCoarsePointer()
   const order = useStore((s) => s.order)
   const loading = useStore((s) => s.order.some((u) => s.profiles[u]?.status === "loading"))
   const { model, fullModel, analyzed, truncated } = useGraphModel({ hashtags, lists, minSources: 1, focus })
@@ -453,7 +498,7 @@ export function NetworkView() {
           <span className="tnum hidden text-xs text-muted-foreground xl:inline">
             {analyzed.length} profili · {model.nodes.length} węzłów · {model.edges.length} relacji · {sharedCount} wspólnych{communityMap ? ` · ${communityN} społeczności` : ""}
           </span>
-          <ExportMenu model={fullModel} graphRef={graphRef} canPng={mode === "graph"} />
+          <ExportMenu model={fullModel} shown={model} graphRef={graphRef} bubblesRef={bubblesRef} mode={mode} />
           <ListsSheet />
           {mode === "graph" && (
             <Tooltip>
@@ -468,7 +513,7 @@ export function NetworkView() {
         </div>
       </div>
 
-      {truncated && <p className="border-b px-4 py-2 text-xs text-muted-foreground">Widok skupiony: {model.nodes.length} z {fullModel.nodes.length.toLocaleString("pl-PL")} węzłów. Wyszukaj konto, aby zobaczyć jego otoczenie. Eksport danych obejmuje całą sieć; PNG zapisuje widok.</p>}
+      {truncated && <p className="border-b px-4 py-2 text-xs text-muted-foreground">Widok skupiony: {model.nodes.length} z {fullModel.nodes.length.toLocaleString("pl-PL")} węzłów. Wyszukaj konto, aby zobaczyć jego otoczenie. Eksport danych obejmuje całą sieć; PNG zapisuje narysowany fragment.</p>}
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <div className="relative min-h-[360px] min-w-0 flex-1 bg-card">
           {analyzed.length === 0 ? (
@@ -486,7 +531,7 @@ export function NetworkView() {
               className="absolute inset-0"
             />
           ) : (
-            <BubbleChart model={model} selected={selected} onSelect={setSelected} className="absolute inset-0" />
+            <BubbleChart ref={bubblesRef} model={model} selected={selected} onSelect={setSelected} className="absolute inset-0" />
           )}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-2 p-3">
             <div className="pointer-events-auto bg-card/90 px-2 py-1.5 backdrop-blur-sm">
@@ -494,7 +539,9 @@ export function NetworkView() {
             </div>
             {mode === "graph" && (
               <p className="pointer-events-auto bg-card/90 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur-sm">
-                kółko: zoom · przeciągnij tło: przesuń · Shift+puść węzeł: przypnij
+                {coarsePointer
+                  ? "uszczypnij: zoom · przeciągnij tło: przesuń · przeciągnij węzeł: przenieś"
+                  : "kółko: zoom · przeciągnij tło: przesuń · Shift+puść węzeł: przypnij"}
               </p>
             )}
           </div>

@@ -8,6 +8,7 @@
 import * as React from "react"
 
 import type { GEdge, GNode, GraphModel } from "@/lib/graph"
+import { canvasToPng, exportLayout, type PngExport } from "@/lib/png"
 
 // Paleta społeczności (kolorowanie węzłów). Brand-neutralna, czytelna w obu motywach.
 const COMMUNITY_COLORS = [
@@ -15,7 +16,7 @@ const COMMUNITY_COLORS = [
   "#56c7c0", "#e06c4f", "#8b93f0", "#6fbf73", "#c99a3f",
 ]
 
-interface SimNode extends GNode {
+export interface SimNode extends GNode {
   x: number
   y: number
   vx: number
@@ -25,12 +26,28 @@ interface SimNode extends GNode {
   degree: number
 }
 
+export type { PngExport }
+
 export interface ForceGraphHandle {
   fit: () => void
   reheat: () => void
-  /** Zrzut grafu (z tłem) jako data URL PNG. */
-  toPng: () => string | null
+  /** Zrzut tego, co widać na ekranie (z tłem). */
+  toPng: () => Promise<PngExport | null>
+  /** Cały graf dopasowany do obrazu, w wysokiej rozdzielczości (z podpisem na dole). */
+  toPngFull: (caption?: string) => Promise<PngExport | null>
 }
+
+/** Do tylu węzłów eksport podpisuje wszystkie konta; powyżej napisy zlałyby się w plamę. */
+const LABEL_ALL_MAX_NODES = 400
+
+interface DrawTarget {
+  ctx: CanvasRenderingContext2D
+  size: { w: number; h: number; dpr: number }
+  view: { x: number; y: number; k: number }
+  labelAll?: boolean
+  caption?: string
+}
+
 
 interface Palette {
   bg: string
@@ -66,7 +83,7 @@ function readPalette(el: HTMLElement): Palette {
 
 /* --------------------------- Barnes-Hut quadtree ---------------------------- */
 
-interface Quad {
+export interface Quad {
   x0: number
   y0: number
   size: number
@@ -77,7 +94,7 @@ interface Quad {
   kids: (Quad | null)[] | null
 }
 
-function buildQuad(nodes: SimNode[]): Quad | null {
+export function buildQuad(nodes: SimNode[]): Quad | null {
   if (!nodes.length) return null
   let x0 = Infinity,
     y0 = Infinity,
@@ -129,18 +146,100 @@ function buildQuad(nodes: SimNode[]): Quad | null {
   return root
 }
 
-function repel(q: Quad, n: SimNode, strength: number, theta2: number) {
+// Odpychanie liczymy co najmniej z tej odległości (px²). Bez dolnej granicy dwa
+// węzły 0,1 px od siebie dostają „kopniaka” rzędu tysięcy px i graf wybucha.
+const MIN_REPEL_D2 = 36
+/** Maksymalne przesunięcie węzła w jednym kroku symulacji (px). */
+export const MAX_STEP = 40
+
+export function repel(q: Quad, n: SimNode, strength: number, theta2: number) {
   if (!q.mass || q.node === n) return
-  const dx = q.cx - n.x
-  const dy = q.cy - n.y
-  const d2 = dx * dx + dy * dy || 0.01
-  if (!q.kids || (q.size * q.size) / d2 < theta2) {
+  let dx = q.cx - n.x
+  let dy = q.cy - n.y
+  if (dx * dx + dy * dy < 1e-6) {
+    // Węzły w tym samym punkcie: losowy kierunek, żeby się rozsunęły.
+    const a = Math.random() * Math.PI * 2
+    dx = Math.cos(a) * 1e-3
+    dy = Math.sin(a) * 1e-3
+  }
+  const raw = dx * dx + dy * dy
+  if (!q.kids || (q.size * q.size) / raw < theta2) {
+    const d2 = Math.max(raw, MIN_REPEL_D2)
     const f = (strength * q.mass) / d2
     n.vx -= dx * f
     n.vy -= dy * f
     return
   }
   for (const k of q.kids) if (k) repel(k, n, strength, theta2)
+}
+
+/**
+ * Przesuwa węzeł o jego prędkość z limitem MAX_STEP. Węzeł z niepoprawną pozycją
+ * (NaN/∞) wraca w pobliże środka — jeden taki węzeł psuł dopasowanie widoku
+ * (przesunięcie ∞) i cały graf znikał z ekranu i z eksportu.
+ */
+export function integrate(n: Pick<SimNode, "x" | "y" | "vx" | "vy">) {
+  if (!Number.isFinite(n.vx) || !Number.isFinite(n.vy)) n.vx = n.vy = 0
+  const v = Math.hypot(n.vx, n.vy)
+  if (v > MAX_STEP) {
+    n.vx *= MAX_STEP / v
+    n.vy *= MAX_STEP / v
+  }
+  n.x += n.vx
+  n.y += n.vy
+  if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) {
+    n.x = (Math.random() - 0.5) * 100
+    n.y = (Math.random() - 0.5) * 100
+    n.vx = n.vy = 0
+  }
+}
+
+/**
+ * Nowy widok (x, y, k) po zmianie powiększenia tak, by punkt świata, który był
+ * pod `oldAnchor` przy starym widoku, znalazł się pod `newAnchor` przy nowym
+ * powiększeniu `k`. Dla zoomu kółkiem oba punkty są te same (kursor nie się
+ * rusza); dla uszczypnięcia dwoma palcami różnią się — środek gestu może się
+ * jednocześnie przesuwać (zoom i przesunięcie w jednym geście).
+ */
+export function zoomAnchored(
+  view: { x: number; y: number; k: number },
+  oldAnchor: { x: number; y: number },
+  newAnchor: { x: number; y: number },
+  k: number,
+) {
+  return {
+    x: newAnchor.x - ((oldAnchor.x - view.x) * k) / view.k,
+    y: newAnchor.y - ((oldAnchor.y - view.y) * k) / view.k,
+    k,
+  }
+}
+
+/**
+ * Granice widoku do domyślnego dopasowania. Odstające, słabo powiązane konta
+ * (satelity) potrafią odjechać daleko od głównego skupiska i same rozciągają
+ * dopasowanie tak, że wspólne konta (najważniejsze) wypadają maleńkie na
+ * środku — więc przy liczeniu granic pomijamy 10% węzłów najdalszych od
+ * centroidu, ale nigdy analizowanych profili ani wspólnych kont: te mają
+ * zawsze zmieścić się w widoku.
+ */
+export function fitBounds(nodes: Pick<SimNode, "x" | "y" | "r" | "kind" | "shared">[]) {
+  const cx = nodes.reduce((a, n) => a + n.x, 0) / nodes.length
+  const cy = nodes.reduce((a, n) => a + n.y, 0) / nodes.length
+  const dists = nodes.map((n) => Math.hypot(n.x - cx, n.y - cy))
+  const sortedDists = [...dists].sort((a, b) => a - b)
+  const cutoff = sortedDists[Math.floor(sortedDists.length * 0.9)] ?? Infinity
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity
+  nodes.forEach((n, i) => {
+    if (dists[i] > cutoff && n.kind !== "analyzed" && !n.shared) return
+    x0 = Math.min(x0, n.x - n.r)
+    y0 = Math.min(y0, n.y - n.r)
+    x1 = Math.max(x1, n.x + n.r)
+    y1 = Math.max(y1, n.y + n.r)
+  })
+  return { x0, y0, x1, y1 }
 }
 
 /* ------------------------------ Komponent ----------------------------------- */
@@ -169,6 +268,8 @@ export const ForceGraph = React.forwardRef<
     size: { w: 800, h: 600, dpr: 1 },
     hover: null as SimNode | null,
     drag: null as null | { node: SimNode | null; sx: number; sy: number; vx: number; vy: number; moved: boolean },
+    pointers: new Map<number, { x: number; y: number }>(),
+    pinch: null as null | { lastDist: number; lastMidX: number; lastMidY: number },
     palette: null as Palette | null,
     raf: 0,
     needsFit: true,
@@ -192,16 +293,7 @@ export const ForceGraph = React.forwardRef<
   const fit = React.useCallback(() => {
     const s = sim.current
     if (!s.nodes.length) return
-    let x0 = Infinity,
-      y0 = Infinity,
-      x1 = -Infinity,
-      y1 = -Infinity
-    for (const n of s.nodes) {
-      x0 = Math.min(x0, n.x - n.r)
-      y0 = Math.min(y0, n.y - n.r)
-      x1 = Math.max(x1, n.x + n.r)
-      y1 = Math.max(y1, n.y + n.r)
-    }
+    const { x0, y0, x1, y1 } = fitBounds(s.nodes)
     const pad = 48
     const k = Math.min(2.5, Math.max(0.05, Math.min((s.size.w - pad * 2) / (x1 - x0 || 1), (s.size.h - pad * 2) / (y1 - y0 || 1))))
     s.view = { k, x: s.size.w / 2 - ((x0 + x1) / 2) * k, y: s.size.h / 2 - ((y0 + y1) / 2) * k }
@@ -213,7 +305,7 @@ export const ForceGraph = React.forwardRef<
     () => ({
       fit,
       reheat: () => kick(0.8),
-      toPng: () => {
+      toPng: async () => {
         const c = canvasRef.current
         if (!c) return null
         draw()
@@ -225,7 +317,27 @@ export const ForceGraph = React.forwardRef<
         ctx.fillStyle = (sim.current.palette ??= readPalette(c)).bg
         ctx.fillRect(0, 0, out.width, out.height)
         ctx.drawImage(c, 0, 0)
-        return out.toDataURL("image/png")
+        return canvasToPng(out)
+      },
+      toPngFull: async (caption?: string) => {
+        const s = sim.current
+        if (!canvasRef.current || !s.nodes.length) return null
+        const bounds = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }
+        for (const n of s.nodes) {
+          bounds.x0 = Math.min(bounds.x0, n.x - n.r)
+          bounds.y0 = Math.min(bounds.y0, n.y - n.r)
+          bounds.x1 = Math.max(bounds.x1, n.x + n.r)
+          bounds.y1 = Math.max(bounds.y1, n.y + n.r + 18) // miejsce na podpis pod węzłem
+        }
+        const lay = exportLayout(bounds)
+        const out = document.createElement("canvas")
+        out.width = Math.round(lay.w * lay.dpr)
+        out.height = Math.round(lay.h * lay.dpr)
+        const ctx = out.getContext("2d")
+        if (!ctx) return null
+        draw({ ctx, size: { w: lay.w, h: lay.h, dpr: lay.dpr }, view: lay.view,
+          labelAll: s.nodes.length <= LABEL_ALL_MAX_NODES, caption })
+        return canvasToPng(out)
       },
     }),
      
@@ -247,7 +359,14 @@ export const ForceGraph = React.forwardRef<
       const old = prev.get(n.id)
       const deg = degree.get(n.id) ?? 0
       const r =
-        n.kind === "analyzed" ? 9 + Math.min(10, Math.sqrt(deg)) : n.kind === "hashtag" ? 3.5 : Math.min(11, 3 + Math.sqrt(n.weight) * 1.6)
+        n.kind === "analyzed"
+          ? 9 + Math.min(10, Math.sqrt(deg))
+          : n.kind === "hashtag"
+            ? 3.5
+            // wspólne konta (≥2 profile) wyraźnie większe — to one są tu najważniejsze
+            : n.shared
+              ? Math.min(16, 6 + Math.sqrt(n.weight) * 2.2)
+              : Math.min(9, 3 + Math.sqrt(n.weight) * 1.3)
       if (old) return Object.assign(old, n, { r, degree: deg })
       // nowy węzeł: przy którymś z profili źródłowych, inaczej na okręgu
       const src =
@@ -316,27 +435,36 @@ export const ForceGraph = React.forwardRef<
       }
       n.vx *= 0.55
       n.vy *= 0.55
-      n.x += n.vx
-      n.y += n.vy
+      integrate(n)
     }
     s.alpha *= 0.985
   }
 
-  function draw() {
+  /**
+   * Rysuje graf. Bez argumentu — na ekranowe płótno w bieżącym widoku. Z celem
+   * (eksport) — na podane płótno, z pełnym tłem i bez stanu myszy (hover/zaznaczenie).
+   */
+  function draw(target?: DrawTarget) {
     const s = sim.current
     const c = canvasRef.current
     if (!c) return
-    const ctx = c.getContext("2d")
+    const ctx = target ? target.ctx : c.getContext("2d")
     if (!ctx) return
     const pal = (s.palette ??= readPalette(c))
-    const { w, h, dpr } = s.size
+    const { w, h, dpr } = target ? target.size : s.size
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, w, h)
-    const { x: tx, y: ty, k } = s.view
+    if (target) {
+      ctx.fillStyle = pal.bg
+      ctx.fillRect(0, 0, w, h)
+    } else {
+      ctx.clearRect(0, 0, w, h)
+    }
+    const { x: tx, y: ty, k } = target ? target.view : s.view
     ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * tx, dpr * ty)
 
-    const sel = selectedRef.current ? s.byId.get(selectedRef.current) : null
-    const focus = s.hover ?? sel
+    const hover = target ? null : s.hover
+    const sel = !target && selectedRef.current ? s.byId.get(selectedRef.current) : null
+    const focus = hover ?? sel
     const hood = focus ? s.neighbors.get(focus.id) : null
     const sharedOnly = focusRef.current
     const dim = (n: SimNode) =>
@@ -393,7 +521,7 @@ export const ForceGraph = React.forwardRef<
       ctx.lineWidth = 2 / k
       ctx.strokeStyle = pal.bg
       ctx.stroke()
-      if (n === sel || n === s.hover) {
+      if (n === sel || n === hover) {
         ctx.beginPath()
         ctx.arc(n.x, n.y, n.r + 4 / k, 0, Math.PI * 2)
         ctx.lineWidth = 1.5 / k
@@ -409,10 +537,11 @@ export const ForceGraph = React.forwardRef<
       const show =
         n.kind === "analyzed" ||
         n === sel ||
-        n === s.hover ||
+        n === hover ||
         (focus && hood?.has(n.id)) ||
-        (n.shared && k > 0.7) ||
-        k > 1.8
+        (n.shared && k > 0.4) ||
+        k > 1.8 ||
+        target?.labelAll
       if (!show || dim(n)) continue
       const size = (n.kind === "analyzed" ? 12.5 : 11) / k
       ctx.font = `${n.kind === "analyzed" ? 600 : 400} ${size}px ${pal.font}`
@@ -426,6 +555,14 @@ export const ForceGraph = React.forwardRef<
       ctx.fillText(label, n.x, y)
     }
     ctx.globalAlpha = 1
+    if (target?.caption) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.font = `400 12px ${pal.font}`
+      ctx.textAlign = "left"
+      ctx.textBaseline = "bottom"
+      ctx.fillStyle = pal.muted
+      ctx.fillText(target.caption, 16, h - 12)
+    }
   }
 
   function tick() {
@@ -507,15 +644,39 @@ export const ForceGraph = React.forwardRef<
 
   const onPointerDown = (e: React.PointerEvent) => {
     const { cx, cy } = local(e)
-    const node = pick(cx, cy)
     const s = sim.current
+    s.pointers.set(e.pointerId, { x: cx, y: cy })
+    ;(e.target as Element).setPointerCapture(e.pointerId)
+    if (s.pointers.size >= 2) {
+      // drugi palec: przechodzimy w uszczypnięcie (zoom), odpinamy ewentualne przeciąganie węzła
+      if (s.drag?.node) s.drag.node.fixed = false
+      s.drag = null
+      const [a, b] = [...s.pointers.values()]
+      s.pinch = { lastDist: Math.hypot(b.x - a.x, b.y - a.y) || 1, lastMidX: (a.x + b.x) / 2, lastMidY: (a.y + b.y) / 2 }
+      return
+    }
+    const node = pick(cx, cy)
     s.drag = { node, sx: cx, sy: cy, vx: s.view.x, vy: s.view.y, moved: false }
     if (node) node.fixed = true
-    ;(e.target as Element).setPointerCapture(e.pointerId)
   }
   const onPointerMove = (e: React.PointerEvent) => {
     const { cx, cy } = local(e)
     const s = sim.current
+    if (s.pointers.has(e.pointerId)) s.pointers.set(e.pointerId, { x: cx, y: cy })
+    if (s.pinch && s.pointers.size >= 2) {
+      const [a, b] = [...s.pointers.values()]
+      const dist = Math.hypot(b.x - a.x, b.y - a.y) || 1
+      const midX = (a.x + b.x) / 2
+      const midY = (a.y + b.y) / 2
+      const p = s.pinch
+      const k = Math.min(6, Math.max(0.05, s.view.k * (dist / p.lastDist)))
+      s.view = zoomAnchored(s.view, { x: p.lastMidX, y: p.lastMidY }, { x: midX, y: midY }, k)
+      p.lastDist = dist
+      p.lastMidX = midX
+      p.lastMidY = midY
+      kick(0)
+      return
+    }
     const d = s.drag
     if (d) {
       if (Math.hypot(cx - d.sx, cy - d.sy) > 3) d.moved = true
@@ -538,8 +699,10 @@ export const ForceGraph = React.forwardRef<
       kick(0)
     }
   }
-  const onPointerUp = (e: React.PointerEvent) => {
+  const endPointer = (e: React.PointerEvent) => {
     const s = sim.current
+    s.pointers.delete(e.pointerId)
+    if (s.pointers.size < 2) s.pinch = null
     const d = s.drag
     s.drag = null
     if (!d) return
@@ -547,6 +710,7 @@ export const ForceGraph = React.forwardRef<
     if (!d.moved) onSelectRef.current(d.node ? d.node.id : null)
     kick(0)
   }
+  const onPointerUp = endPointer
   React.useEffect(() => {
     const c = canvasRef.current
     if (!c) return
@@ -557,9 +721,7 @@ export const ForceGraph = React.forwardRef<
       const cy = e.clientY - r.top
       const s = sim.current
       const k = Math.min(6, Math.max(0.05, s.view.k * Math.exp(-e.deltaY * 0.0015)))
-      s.view.x = cx - ((cx - s.view.x) * k) / s.view.k
-      s.view.y = cy - ((cy - s.view.y) * k) / s.view.k
-      s.view.k = k
+      s.view = zoomAnchored(s.view, { x: cx, y: cy }, { x: cx, y: cy }, k)
       kick(0)
     }
     c.addEventListener("wheel", onWheel, { passive: false })
@@ -576,6 +738,7 @@ export const ForceGraph = React.forwardRef<
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
         onPointerLeave={() => {
           if (sim.current.hover) {
             sim.current.hover = null

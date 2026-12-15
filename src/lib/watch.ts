@@ -2,7 +2,8 @@
 
 import { AppError, streamJob } from "./api"
 import { apiBase } from "./runtime"
-import { cookieForProfile, finishJob, getState, jobEvent, log, setJobTrace, startJob } from "./store"
+import { formatWait, msToMidnight } from "./pace"
+import { acquireSession, finishJob, getState, jobEvent, log, setJobTrace, startJob } from "./store"
 import type { ApiErrorBody } from "./types"
 
 export type ListKind = "followers" | "following"
@@ -64,12 +65,20 @@ export const reportUrl = async (name: string, download = false) =>
 
 /** Sprawdzenie przez sesję IG: pobiera listy, porównuje z ostatnim raportem, zapisuje nowy. Postęp w panelu aktywności. */
 export async function checkFollowers(username: string, lists: ListKind[], limit: number): Promise<WatchCheck> {
+  // Konto z puli wybieramy (i doliczamy operację do jego dziennego limitu) przed startem, jak przy pobieraniu list.
+  const lease = acquireSession(username)
+  if (lease.blocked) {
+    const msg = `Dzienny limit ${getState().dailyLimit} operacji na konto jest wyczerpany na wszystkich kontach z puli. Licznik zeruje się o północy (za ${formatWait(msToMidnight(new Date()))}).`
+    log("warn", "app", `@${username}: ${msg}`)
+    throw new Error(msg)
+  }
   const { id, signal } = startJob("list", `Zmiany obserwujących @${username}`, username)
-  const account = getState().session.account
+  // Raport podpisujemy kontem, które faktycznie wykonało sprawdzenie (może to być konto dodatkowe z puli).
+  const account = lease.cookie ? getState().sessions.find((e) => e.cookie === lease.cookie)?.account || "" : ""
   try {
     const r = await streamJob<WatchCheck>(
       `/api/watch/check?username=${encodeURIComponent(username)}&lists=${lists.join(",")}&limit=${limit}${account ? `&account=${encodeURIComponent(account)}` : ""}`,
-      { signal, session: cookieForProfile(username) || undefined, onEvent: (ev) => jobEvent(id, ev), onStart: (s) => setJobTrace(id, s.traceId) }
+      { signal, session: lease.cookie, onEvent: (ev) => jobEvent(id, ev), onStart: (s) => setJobTrace(id, s.traceId) }
     )
     const c = r.change.followers
     log("ok", "app", `@${username}: ${c ? `+${c.added} / −${c.removed} obserwujących` : "pierwszy raport"} · zapisano raport`, { jobId: id })
