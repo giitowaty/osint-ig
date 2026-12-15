@@ -521,14 +521,14 @@ export async function importFromFirefox(): Promise<{ added?: FirefoxCandidate; n
   }
   if (!res.ok) return { error: res.error || "W Firefoksie nie znaleziono zalogowanej sesji Instagrama." }
   if (res.candidates.length === 1) {
-    await useFirefoxCandidate(res.candidates[0])
+    await adoptFirefoxCandidate(res.candidates[0])
     return { added: res.candidates[0] }
   }
   return { needChoice: res.candidates }
 }
 
 /** Podłącza wskazane konto z Firefoksa do puli (odświeża istniejące zamiast dublować). */
-export async function useFirefoxCandidate(c: FirefoxCandidate) {
+export async function adoptFirefoxCandidate(c: FirefoxCandidate) {
   const existing = c.userId
     ? getState().sessions.find((e) => e.id === c.userId || e.meta?.userId === c.userId)
     : undefined

@@ -25,7 +25,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
-import { addAccount, clearSession, connectCookies, connectCookiesTo, importFromFirefox, removeAccount, useFirefoxCandidate, verifySession, verifySessionEntry } from "@/lib/actions"
+import { addAccount, clearSession, connectCookies, connectCookiesTo, importFromFirefox, removeAccount, adoptFirefoxCandidate, verifySession, verifySessionEntry } from "@/lib/actions"
 import { CookieParseError, FORMAT_LABEL, mask, parseCookieInput, type CookieBundle } from "@/lib/cookies"
 import type { FirefoxCandidate } from "@/lib/types"
 import { isTauri } from "@/lib/runtime"
@@ -404,7 +404,7 @@ function AccountPool() {
               className="justify-start"
               onClick={() => {
                 setFfChoices(null)
-                void useFirefoxCandidate(c)
+                void adoptFirefoxCandidate(c)
               }}
             >
               profil {c.profile}
