@@ -63,6 +63,40 @@ analizy). Wpisz konto, wybierz obserwujących i/lub obserwowanych oraz limit (30
 - Endpointy: `/api/watch/check?username=&lists=followers,following&limit=` (sesja w `x-ig-cookies`), `/api/watch/reports[?username=]`,
   `/api/watch/compare?a=&b=`, `/api/watch/file?name=`, `/api/watch/delete?name=`.
 
+### Automatyczne sprawdzanie
+
+Panel **Automatyczne sprawdzanie** w tej samej zakładce. Program sam sprawdza wybrane konta i daje znać, gdy ktoś przybył
+albo ubył.
+
+**Ustawienia:**
+- Każde konto ma własny odstęp: co 6 h, co 12 h, codziennie, co 3 dni albo co tydzień.
+- Do wyboru listy (obserwujący i/lub obserwowani) i limit kont.
+- Nowe konto bez raportu jest sprawdzane od razu; jego pierwszy raport to punkt odniesienia.
+- Ręczne sprawdzenie też się liczy: następne automatyczne będzie dopiero po odstępie.
+
+**Powiadomienia:**
+- Gdy są zmiany, program pokazuje komunikat w programie i licznik przy *Zmiany obserwujących*.
+- Do tego powiadomienie systemowe, jeśli je włączysz (przeglądarka zapyta o zgodę).
+- Kliknięcie powiadomienia otwiera listę osób, które przybyły i ubyły.
+- Każde sprawdzenie zapisuje zwykły raport PDF/HTML.
+
+**Działanie, gdy program jest otwarty:**
+- Sesja IG jest tylko w przeglądarce, a serwer jej nie przechowuje, więc harmonogram działa, gdy karta albo aplikacja jest otwarta.
+- Po otwarciu program nadrabia zaległe sprawdzenia.
+- Przy kilku otwartych kartach sprawdza tylko jedna.
+
+**Ochrona konta:**
+- Sprawdzenia idą jedno po drugim, z kilkuminutową, losową przerwą.
+- Każde liczy się do dziennego limitu operacji na konto.
+- Po nieudanej próbie konto czeka coraz dłużej: 30 min, 1 h, 2 h, 4 h, potem co 8 h.
+
+**Wstrzymanie całego harmonogramu:**
+- **Limit Instagrama:** wstrzymanie na co najmniej 6 h.
+- **Checkpoint:** wstrzymanie na 24 h albo do kliknięcia *Wznów*.
+- **Wygasła sesja:** wznawia się samo po ponownym połączeniu konta.
+- **Wyczerpany dzienny limit:** wstrzymanie do północy.
+- Ustawienia są w `localStorage` (klucz `osint-ig-watch-auto`), bez ciasteczek.
+
 ## Raport osoby (w *Bazie znajomych*)
 
 Przycisk **Raport** w karcie osoby tworzy jeden samodzielny plik HTML (działa offline, klatki są w środku) albo otwiera

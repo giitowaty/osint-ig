@@ -63,22 +63,38 @@ export const deleteReport = (name: string) => get(`/api/watch/delete?name=${enco
 export const reportUrl = async (name: string, download = false) =>
   `${await apiBase()}/api/watch/file?name=${encodeURIComponent(name)}${download ? "&download=1" : ""}`
 
+/** Konta sprawdzane w tej chwili: ręcznie albo przez automatyczne sprawdzanie (nigdy dwa razy naraz). */
+const inFlight = new Set<string>()
+export const checksInFlight = () => inFlight.size
+export const isChecking = (username: string) => inFlight.has(username)
+
 /** Sprawdzenie przez sesję IG: pobiera listy, porównuje z ostatnim raportem, zapisuje nowy. Postęp w panelu aktywności. */
 export async function checkFollowers(username: string, lists: ListKind[], limit: number): Promise<WatchCheck> {
+  if (inFlight.has(username))
+    throw new AppError({ code: "ALREADY_RUNNING", origin: "client", message: `Sprawdzanie @${username} już trwa.` })
   // Konto z puli wybieramy (i doliczamy operację do jego dziennego limitu) przed startem, jak przy pobieraniu list.
   const lease = acquireSession(username)
   if (lease.blocked) {
     const msg = `Dzienny limit ${getState().dailyLimit} operacji na konto jest wyczerpany na wszystkich kontach z puli. Licznik zeruje się o północy (za ${formatWait(msToMidnight(new Date()))}).`
     log("warn", "app", `@${username}: ${msg}`)
-    throw new Error(msg)
+    throw new AppError({ code: "DAILY_LIMIT", origin: "client", message: msg })
   }
+  inFlight.add(username)
+  try {
+    return await runCheck(username, lists, limit, lease.cookie)
+  } finally {
+    inFlight.delete(username)
+  }
+}
+
+async function runCheck(username: string, lists: ListKind[], limit: number, cookie: string | undefined): Promise<WatchCheck> {
   const { id, signal } = startJob("list", `Zmiany obserwujących @${username}`, username)
   // Raport podpisujemy kontem, które faktycznie wykonało sprawdzenie (może to być konto dodatkowe z puli).
-  const account = lease.cookie ? getState().sessions.find((e) => e.cookie === lease.cookie)?.account || "" : ""
+  const account = cookie ? getState().sessions.find((e) => e.cookie === cookie)?.account || "" : ""
   try {
     const r = await streamJob<WatchCheck>(
       `/api/watch/check?username=${encodeURIComponent(username)}&lists=${lists.join(",")}&limit=${limit}${account ? `&account=${encodeURIComponent(account)}` : ""}`,
-      { signal, session: lease.cookie, onEvent: (ev) => jobEvent(id, ev), onStart: (s) => setJobTrace(id, s.traceId) }
+      { signal, session: cookie, onEvent: (ev) => jobEvent(id, ev), onStart: (s) => setJobTrace(id, s.traceId) }
     )
     const c = r.change.followers
     log("ok", "app", `@${username}: ${c ? `+${c.added} / −${c.removed} obserwujących` : "pierwszy raport"} · zapisano raport`, { jobId: id })

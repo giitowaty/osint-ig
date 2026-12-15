@@ -3,6 +3,7 @@
 import * as React from "react"
 import {
   ArrowUpRightIcon,
+  ClockIcon,
   FileTextIcon,
   FolderOpenIcon,
   GitCompareIcon,
@@ -33,6 +34,8 @@ import {
   type WatchPerson,
   type WatchReport,
 } from "@/lib/watch"
+import { clearAutoFocus, dismissFound, markAutoSeen, useAuto } from "@/lib/watch-auto"
+import { AutoPanel } from "@/views/watch-auto-panel"
 
 const LABEL: Record<ListKind, { title: string; plus: string; minus: string }> = {
   followers: { title: "Obserwujący", plus: "nowych obserwujących", minus: "przestało obserwować" },
@@ -172,6 +175,10 @@ export function WatchView() {
     pdfError?: string
   } | null>(null)
   const [pick, setPick] = React.useState<string[]>([])
+  const unseen = useAuto((s) => s.unseen)
+  const focus = useAuto((s) => s.focus)
+  const found = useAuto((s) => s.found)
+  const autoEntries = useAuto((s) => s.entries)
 
   const load = React.useCallback(async (user = selected) => {
     try {
@@ -192,6 +199,23 @@ export function WatchView() {
     setUsername(u)
     setPick([])
   }
+
+  // Widok otwarty = wykryte automatycznie zmiany obejrzane (znika licznik w menu).
+  React.useEffect(() => {
+    if (unseen) markAutoSeen()
+  }, [unseen])
+  // Kliknięte powiadomienie: zaznacz konto, którego dotyczy.
+  React.useEffect(() => {
+    if (!focus) return
+    const t = setTimeout(() => {
+      setSelected(focus)
+      setUsername(focus)
+      setPick([])
+      setResult(null)
+      clearAutoFocus()
+    }, 0)
+    return () => clearTimeout(t)
+  }, [focus])
 
   async function run() {
     const u = username.trim().replace(/^@/, "").toLowerCase()
@@ -227,6 +251,20 @@ export function WatchView() {
   }
 
   const suggestions = [...new Set([...(data?.watched.map((w) => w.username) ?? []), ...order])]
+  const autoSet = new Set(autoEntries.map((e) => e.username))
+  // Wynik ręcznego sprawdzenia albo ostatnie zmiany wykryte automatycznie.
+  const shown =
+    result ??
+    (found
+      ? {
+          title: `automatycznie · @${found.username} · ${fmt(found.at)}`,
+          diff: found.diff,
+          html: found.html,
+          pdf: found.pdf,
+          pdfError: undefined,
+          auto: true,
+        }
+      : null)
 
   return (
     <PageBody>
@@ -299,6 +337,8 @@ export function WatchView() {
             </div>
           </Panel>
 
+          <AutoPanel initialUser={username.trim()} onSelect={select} />
+
           <Panel title="Sprawdzane konta" description={data ? `raporty w ${data.dir}` : undefined}>
             {!data ? (
               <Spinner />
@@ -316,6 +356,9 @@ export function WatchView() {
                       )}
                     >
                       <b className="min-w-0 flex-1 truncate">@{w.username}</b>
+                      {autoSet.has(w.username) && (
+                        <ClockIcon className="size-3 shrink-0 text-muted-foreground" aria-label="sprawdzane automatycznie" />
+                      )}
                       <ChangeBadge r={w.last} />
                       <span className="text-muted-foreground">{fmt(w.last.takenAt)}</span>
                     </button>
@@ -327,29 +370,34 @@ export function WatchView() {
         </div>
 
         <div className="flex min-w-0 flex-col gap-4">
-          {result && (
+          {shown && (
             <Panel
-              title="Wynik"
-              description={result.title}
+              title={"auto" in shown ? "Wykryte zmiany" : "Wynik"}
+              description={shown.title}
               action={
                 <span className="flex gap-1.5">
-                  {result.pdf && (
-                    <Button size="xs" variant="outline" onClick={() => open(result.pdf!)}>
+                  {shown.pdf && (
+                    <Button size="xs" variant="outline" onClick={() => open(shown.pdf!)}>
                       <FileTextIcon data-icon="inline-start" />
                       PDF
                     </Button>
                   )}
-                  {result.html && (
-                    <Button size="xs" variant="outline" onClick={() => open(result.html!)}>
+                  {shown.html && (
+                    <Button size="xs" variant="outline" onClick={() => open(shown.html!)}>
                       <ArrowUpRightIcon data-icon="inline-start" />
                       HTML
+                    </Button>
+                  )}
+                  {"auto" in shown && (
+                    <Button size="xs" variant="ghost" onClick={dismissFound}>
+                      Ukryj
                     </Button>
                   )}
                 </span>
               }
             >
-              {result.pdfError && <p className="mb-3 text-xs text-status-warn">{result.pdfError}</p>}
-              <DiffView diff={result.diff} />
+              {shown.pdfError && <p className="mb-3 text-xs text-status-warn">{shown.pdfError}</p>}
+              <DiffView diff={shown.diff} />
             </Panel>
           )}
 
@@ -435,7 +483,7 @@ export function WatchView() {
             </Panel>
           )}
 
-          {!result && !selected && (
+          {!shown && !selected && (
             <div className="flex flex-col items-center gap-2 border border-dashed p-10 text-center text-sm text-muted-foreground">
               <FolderOpenIcon className="size-6" />
               Wpisz konto i kliknij „Sprawdź i zapisz raport”. Pierwszy raport to punkt odniesienia — każdy następny pokaże,
