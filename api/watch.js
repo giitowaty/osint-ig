@@ -119,17 +119,31 @@ function deleteReport(name) {
 /* --------------------------------- Porównanie --------------------------------- */
 
 /**
- * Różnica dwóch list. Instagram podaje listy od najnowszych, więc gdy lista
- * była ucięta limitem, nowe osoby są wiarygodne, a „ubyło” liczymy tylko
- * w zakresie, który na pewno porównano (reszta mogła po prostu wypaść poza limit).
+ * Różnica dwóch list. Instagram podaje listy od najnowszych, a lista ucięta
+ * limitem obejmuje tylko najnowsze osoby, więc obie strony liczymy wyłącznie
+ * w zakresie, który na pewno porównano:
+ *  - „przybyło”: gdy poprzednia lista była ucięta, nowa jest tylko osoba stojąca
+ *    przed najstarszą osobą znaną z poprzedniej listy. Dalsze mogły po prostu nie
+ *    zmieścić się w poprzednim limicie (limit podniesiony z 300 na 1000 albo
+ *    starsza osoba, która wskoczyła na koniec listy, gdy ktoś inny odszedł);
+ *  - „ubyło”: gdy obecna lista jest ucięta, tylko w zakresie, który objęła
+ *    (reszta mogła wypaść poza limit). Pełna obecna lista rozstrzyga wszystko.
  */
 function diffList(prev, cur) {
   if (!prev || !cur) return null;
   const old = new Set(prev.users);
   const now = new Set(cur.users);
-  const added = cur.users.filter((u) => !old.has(u));
+  let cutoff = cur.users.length;
+  if (prev.truncated) {
+    let last = -1;
+    for (let i = cur.users.length - 1; i >= 0; i--) if (old.has(cur.users[i])) { last = i; break; }
+    // Brak części wspólnej: ucięta obecna lista jest w całości nowsza od poprzedniej;
+    // przy pełnej nie da się odróżnić nowych osób od starszych, więc nie zgłaszamy żadnej.
+    cutoff = last >= 0 ? last : cur.truncated ? cur.users.length : 0;
+  }
+  const added = cur.users.filter((u, i) => i < cutoff && !old.has(u));
   const truncated = !!(prev.truncated || cur.truncated);
-  const window = truncated ? Math.max(0, cur.users.length - added.length) : Infinity;
+  const window = cur.truncated ? Math.max(0, cur.users.length - added.length) : Infinity;
   const removed = prev.users.filter((u, i) => !now.has(u) && i < window);
   const names = { ...(prev.fullNames || {}), ...(cur.fullNames || {}) };
   const person = (u) => ({ username: u, fullName: names[u] || "" });

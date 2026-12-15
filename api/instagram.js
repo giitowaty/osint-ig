@@ -232,7 +232,7 @@ async function igGet(trace, o) {
       throw fail(o.session ? "IG_SESSION_INVALID" : "IG_LOGIN_REQUIRED");
     }
     if (res.status === 403) throw fail("IG_FORBIDDEN");
-    if (res.status === 404) throw fail("IG_NOT_FOUND");
+    if (res.status === 404) throw fail("IG_NOT_FOUND", o.notFound); // domyślnie komunikat o koncie
     if (!res.ok) {
       throw fail("IG_HTTP_ERROR", { message: `Instagram zwrócił HTTP ${res.status} ${res.statusText || ""}`.trim() });
     }

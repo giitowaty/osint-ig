@@ -68,14 +68,37 @@ test("first check saves a baseline report (HTML + PDF), second shows who was add
   assert.ok(!fs.existsSync(path.join(watch.REPORTS_DIR, list[1].name.replace(/html$/, "pdf"))));
 });
 
-test("truncated lists: new people are reliable, 'removed' only inside the compared range", () => {
-  // Poprzednio limit 5: a..e; teraz przybyły n1, n2 na górze, „d”, „e” wypadły poza limit, „b” naprawdę odeszło.
+test("truncated lists: compare only the range both lists covered", () => {
+  // Poprzednio limit 5: a..e; teraz przybyły n1, n2 na górze, „b” naprawdę odeszło, a „f” to starsza
+  // osoba spoza poprzedniego limitu, która wskoczyła na koniec listy — nie jest nowa.
   const prev = { users: ["a", "b", "c", "d", "e"], truncated: true };
   const cur = { users: ["n1", "n2", "a", "c", "f"], truncated: true };
   const d = watch.diffList(prev, cur);
-  assert.deepEqual(d.added.map((p) => p.username), ["n1", "n2", "f"]);
+  assert.deepEqual(d.added.map((p) => p.username), ["n1", "n2"]);
   assert.deepEqual(d.removed.map((p) => p.username), ["b"]);
   assert.equal(d.truncated, true);
+});
+
+test("limit raised between checks: older followers are not reported as new", () => {
+  // Poprzednio limit 3 z 8 obserwujących, teraz limit 6: „x” jest nowy, „d”, „e” były już wcześniej.
+  const prev = { users: ["a", "b", "c"], truncated: true };
+  const cur = { users: ["x", "a", "b", "c", "d", "e"], truncated: true };
+  const d = watch.diffList(prev, cur);
+  assert.deepEqual(d.added.map((p) => p.username), ["x"]);
+  assert.deepEqual(d.removed, []);
+});
+
+test("full current list settles removals even after a truncated one", () => {
+  // Poprzednio lista ucięta (a..d), teraz pełna: każdy, kogo brak, naprawdę odszedł.
+  const prev = { users: ["a", "b", "c", "d"], truncated: true };
+  const cur = { users: ["b", "z"], truncated: false };
+  const d = watch.diffList(prev, cur);
+  assert.deepEqual(d.removed.map((p) => p.username), ["a", "c", "d"]);
+  assert.deepEqual(d.added, []);
+  // Ucięta obecna lista bez części wspólnej jest w całości nowsza od poprzedniej.
+  const fresh = watch.diffList(prev, { users: ["n1", "n2"], truncated: true });
+  assert.deepEqual(fresh.added.map((p) => p.username), ["n1", "n2"]);
+  assert.deepEqual(fresh.removed, []);
 });
 
 test("no browser: HTML report still saved, PDF error explained", async () => {

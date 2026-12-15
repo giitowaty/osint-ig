@@ -1,5 +1,5 @@
 import * as React from "react"
-import { CircleCheckIcon, CircleMinusIcon, CopyIcon, OctagonXIcon, PlayIcon } from "lucide-react"
+import { CircleCheckIcon, CircleMinusIcon, CopyIcon, OctagonXIcon, PlayIcon, TriangleAlertIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { Panel } from "@/components/profile-parts"
@@ -14,6 +14,7 @@ import type { ApiErrorBody, SelftestCheck, SelftestReport } from "@/lib/types"
 function StatusIcon({ status }: { status: SelftestCheck["status"] }) {
   if (status === "ok") return <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-status-good" aria-label="działa" />
   if (status === "fail") return <OctagonXIcon className="mt-0.5 size-4 shrink-0 text-status-bad" aria-label="nie działa" />
+  if (status === "warn") return <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn" aria-label="ostrzeżenie" />
   return <CircleMinusIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-label="pominięto" />
 }
 
@@ -38,6 +39,7 @@ export function SelftestPanel() {
     if ("error" in r) { setReport(null); setError(r.error) } else setReport(r)
   }
   const failed = report?.checks.filter((c) => c.status === "fail").length ?? 0
+  const warned = report?.checks.filter((c) => c.status === "warn").length ?? 0
 
   return (
     <Panel
@@ -74,10 +76,12 @@ export function SelftestPanel() {
 
         {report && (
           <>
-            <p role="status" className={failed ? "font-medium text-status-bad" : "font-medium text-status-good"}>
+            <p role="status" className={failed ? "font-medium text-status-bad" : warned ? "font-medium text-status-warn" : "font-medium text-status-good"}>
               {failed
                 ? `${failed} z ${report.checks.length} zapytań nie działa (profil @${report.username}).`
-                : `Wszystkie sprawdzone zapytania działają (profil @${report.username}${report.authenticated ? ", z sesją" : ", bez sesji"}).`}
+                : warned
+                  ? `Zapytania z sesją działają; Instagram odmówił tylko zapytaniu bez sesji z tego adresu IP (profil @${report.username}).`
+                  : `Wszystkie sprawdzone zapytania działają (profil @${report.username}${report.authenticated ? ", z sesją" : ", bez sesji"}).`}
             </p>
             <ul className="flex flex-col divide-y border">
               {report.checks.map((c) => (
@@ -87,7 +91,7 @@ export function SelftestPanel() {
                     <div className="flex flex-wrap items-baseline gap-x-2">
                       <span className="font-medium">{c.label}</span>
                       {c.configKey && <code className="text-xs text-muted-foreground">{c.configKey}</code>}
-                      {c.code && <code className="text-xs text-status-bad">{c.code}</code>}
+                      {c.code && <code className={c.status === "warn" ? "text-xs text-status-warn" : "text-xs text-status-bad"}>{c.code}</code>}
                     </div>
                     <p className="text-muted-foreground">{c.message}</p>
                     {c.hint && <p className="mt-1">{c.hint}</p>}

@@ -167,7 +167,8 @@ export interface Whoami {
 export interface SelftestCheck {
   id: string
   label: string
-  status: "ok" | "fail" | "skipped"
+  /** warn: Instagram odmówił zapytaniu bez sesji z tego IP; zapytania z sesją sprawdzono dalej. */
+  status: "ok" | "warn" | "fail" | "skipped"
   message: string
   code?: string
   hint?: string | null
