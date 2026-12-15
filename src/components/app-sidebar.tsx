@@ -70,6 +70,7 @@ import {
   type View,
 } from "@/lib/store"
 import { cn } from "@/lib/utils"
+import { useAuto } from "@/lib/watch-auto"
 
 export function BrandMark({ className }: { className?: string }) {
   return (
@@ -306,6 +307,7 @@ export function AppSidebar({ onCommand }: { onCommand: () => void }) {
   }), [order, profiles, search, status])
   const visible = pageSlice(matches, page)
   const errorCount = React.useMemo(() => logs.filter((l) => l.level === "error").length, [logs])
+  const autoUnseen = useAuto((s) => s.unseen)
   const recent = history.filter((u) => !order.includes(u))
 
   return (
@@ -353,7 +355,12 @@ export function AppSidebar({ onCommand }: { onCommand: () => void }) {
               <NavItem view="compare" icon={ColumnsIcon} label="Porównanie profili" />
               <NavItem view="emulator" icon={MonitorSmartphoneIcon} label="Emulator · rolki znajomych" />
               <NavItem view="people" icon={ContactIcon} label="Baza znajomych" />
-              <NavItem view="watch" icon={UserPlusIcon} label="Zmiany obserwujących" />
+              <NavItem
+                view="watch"
+                icon={UserPlusIcon}
+                label="Zmiany obserwujących"
+                badge={autoUnseen ? <span className="text-status-good">{autoUnseen}</span> : undefined}
+              />
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

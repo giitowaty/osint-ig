@@ -23,6 +23,7 @@ import { useExtensionBridge } from "@/hooks/use-extension-bridge"
 import { useEngineBridge } from "@/hooks/use-engine"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useHashRoute } from "@/hooks/use-hash-route"
+import { useWatchAuto } from "@/hooks/use-watch-auto"
 import { getState, setDockOpen, useStore, type View } from "@/lib/store"
 import { OverviewView } from "@/views/overview-view"
 
@@ -251,6 +252,7 @@ export default function App() {
   useCookiePaste()
   useExtensionBridge()
   usePrefetchViews()
+  useWatchAuto()
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
