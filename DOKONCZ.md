@@ -14,6 +14,8 @@ Gotowe znaczy:
 ## Dziennik
 - 2026-12-26: zadania 1–4. „Zmiany obserwujących”, „Baza znajomych” i „Emulator” były ucięte na telefonie; niepełny zapis konta wywracał widok „Sesja IG”.
 
+- 2026-12-26: `test:live` zamierał po kliknięciu w okno cmd i odrzucał rozszerzenie; odbiór sesji działa teraz w osobnym wątku (sprawdzone prawdziwym rozszerzeniem w Chromium, Instagram podstawiony).
+
 ## Nieprzetestowane
 - Prawdziwy Instagram z sesją, prawdziwy emulator Androida, Ollama i whisper, aplikacja desktopowa (Tauri)
 - Ścieżka `~/.config/mozilla`: sprawdzona na profilu testowym, nie na prawdziwym Firefoksie

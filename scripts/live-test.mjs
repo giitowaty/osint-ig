@@ -19,6 +19,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const USAGE = `Test na żywo OSINT-IG (prawdziwy Instagram, tylko odczyt)
@@ -184,30 +185,43 @@ async function sessionFromFirefox() {
   return { cookie: c.cookie, source: `Firefox (profil ${c.profile})` };
 }
 
+/**
+ * Odpytywanie mostu rozszerzenia w osobnym wątku. Kliknięcie w okno cmd (zaznaczanie tekstu)
+ * wstrzymuje wypisywanie i razem z nim główny wątek, a most po 15 s bez odpytywania
+ * odrzuca rozszerzenie.
+ */
+const POLL_WORKER = `
+const { parentPort, workerData } = require("node:worker_threads");
+(async () => {
+  for (;;) {
+    try {
+      const r = await fetch(workerData.url, { headers: { "x-osint-bridge": "1" }, signal: AbortSignal.timeout(5000) });
+      const { pending } = r.ok ? await r.json() : {};
+      if (pending && pending.text) { parentPort.postMessage(pending); return; }
+    } catch { /* serwer chwilowo zajęty, kolejna próba */ }
+    await new Promise((done) => setTimeout(done, 1000));
+  }
+})();`;
+
 async function sessionFromExtension() {
   console.log("\n→ Kliknij ikonę rozszerzenia OSINT-IG Collector → „Połącz z aplikacją OSINT-IG”. Czekam do 3 minut…");
   console.log("  Zamknij na ten czas kartę z aplikacją OSINT-IG, inaczej to ona odbierze sesję.");
   console.log("  Sprawdź też, czy okienko rozszerzenia pokazuje „zalogowano jako @…” (to poprawka wersji 0.3.2).");
+  console.log("  Nie klikaj w to okno: zaznaczenie tekstu wstrzymuje test. Jeśli licznik stoi, wciśnij Esc.");
   console.log("  Nie masz rozszerzenia? Poczekaj, po 3 minutach test sam poszuka sesji w Firefoksie (albo od razu: --firefox).");
-  const deadline = Date.now() + EXT_WAIT_MS;
-  let shown = Infinity;
-  while (Date.now() < deadline) {
-    // Bez licznika czekanie wygląda jak zawieszony program.
-    const left = Math.ceil((deadline - Date.now()) / 1000);
+  let pending = null;
+  const worker = new Worker(POLL_WORKER, { eval: true, workerData: { url: `${BASE}/api/extension/pending` } });
+  worker.on("message", (m) => { pending = m; });
+  worker.on("error", (e) => console.log(`  Odbiór z rozszerzenia nie działa: ${e.message}`));
+  // Liczymy odczekane sekundy, a nie zegar: czas wstrzymanego okna nie zjada limitu.
+  for (let left = EXT_WAIT_MS / 1000; left > 0 && !pending; left--) {
     if (TTY) process.stdout.write(`\r  … czekam na rozszerzenie, zostało ${left} s (Ctrl+C przerywa test) `);
-    else if (shown - left >= 30) { console.log(`  … czekam na rozszerzenie, zostało ${left} s`); shown = left; }
-    try {
-      const r = await fetch(`${BASE}/api/extension/pending`, { headers: { "x-osint-bridge": "1" }, signal: AbortSignal.timeout(5000) });
-      if (r.ok) {
-        const { pending } = await r.json();
-        if (TTY && pending && pending.text) process.stdout.write("\n");
-        if (pending && pending.text) return { cookie: cookieHeaderFrom(pending.text), source: "rozszerzenie", transferId: pending.id };
-      }
-    } catch { /* serwer chwilowo zajęty — kolejna próba */ }
+    else if (left % 30 === 0) console.log(`  … czekam na rozszerzenie, zostało ${left} s`);
     await sleep(1000);
   }
+  await worker.terminate();
   if (TTY) process.stdout.write("\n");
-  return null;
+  return pending && { cookie: cookieHeaderFrom(pending.text), source: "rozszerzenie", transferId: pending.id };
 }
 
 async function ackExtension(session, connected) {
