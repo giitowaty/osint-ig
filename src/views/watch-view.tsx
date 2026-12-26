@@ -276,7 +276,7 @@ export function WatchView() {
         </p>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
         <div className="flex flex-col gap-4">
           <Panel title="Sprawdź teraz">
             <div className="flex flex-col gap-3 text-xs">

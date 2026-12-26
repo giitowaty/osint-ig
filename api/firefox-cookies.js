@@ -34,6 +34,8 @@ function firefoxRoots() {
     roots.push(path.join(home, "Library", "Application Support", "Firefox"));
   } else {
     roots.push(path.join(home, ".mozilla", "firefox"));
+    // Układ XDG (nowsze wersje przy świeżej instalacji).
+    roots.push(path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "mozilla", "firefox"));
     roots.push(path.join(home, "snap", "firefox", "common", ".mozilla", "firefox"));
     roots.push(path.join(home, ".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"));
   }

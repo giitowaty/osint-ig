@@ -239,9 +239,9 @@ Wymaga `npm run build`, Playwright z Chromium i ffmpeg. Sceny, napisy i pauzy zm
   próbki podglądowych komentarzy, na bazie leksykonu słów i emoji; z ogólnym
   tonem i przykładami.
 - **Płeć odbiorców (szacunek)** — patrz niżej.
-- **Sieć powiązań** (zakładka *Sieć*, `network.js`) — jedna wspólna lista kont
+- **Sieć powiązań** (widok *Graf powiązań*) — jedna wspólna lista kont
   zasila dwa widoki przełączane jednym kliknięciem:
-  - **Graf** — interaktywna mapa sieci (SVG, własna symulacja sił); krawędzie to
+  - **Graf** — interaktywna mapa sieci (canvas, własna symulacja sił); krawędzie to
     oznaczenia/współautorstwo/@wzmianki oraz ręcznie wczytane listy
     obserwujących/obserwowanych z rozróżnieniem kierunku (niebieskie „obserwuje →”,
     zielone „obserwujący →”). Węzły można przeciągać.
@@ -256,7 +256,7 @@ Wymaga `npm run build`, Playwright z Chromium i ffmpeg. Sceny, napisy i pauzy zm
   wtedy przycisk „⤓ Pobierz z sesji IG” automatycznie zaciąga listę
   obserwujących/obserwowanych wybranego konta (backend `/api/list`, paginacja z
   opóźnieniami). Cookie trzymane jest **tylko w Twoim `localStorage`**
-  (`session.js`), wysyłane do backendu nagłówkiem `x-ig-session` wyłącznie na
+  (widok *Sesja IG*), wysyłane do backendu nagłówkiem `x-ig-cookies` wyłącznie na
   czas zapytania i **nigdzie nie zapisywane**. ⚠ To scraping przez zalogowaną
   sesję — przeciw ToS IG i **może skutkować blokadą konta**; panel wyświetla
   wyraźne ostrzeżenie, by **nie używać głównego konta**, tylko osobnego „do zadań
@@ -264,7 +264,7 @@ Wymaga `npm run build`, Playwright z Chromium i ffmpeg. Sceny, napisy i pauzy zm
   **pokazuje, z jakiego konta korzysta** („Zalogowano jako @…”). Nie obsługujemy
   logowania loginem/hasłem (ryzyko, 2FA) — tylko cookie sesji.
 - **Zbieracz listy (bookmarklet)** — alternatywa bez podawania cookie do
-  narzędzia: przeciągany bookmarklet (`collector.js`), który uruchamiasz **sam,
+  narzędzia: przeciągany bookmarklet (`src/lib/collector.ts`), który uruchamiasz **sam,
   we własnej przeglądarce**, na otwartej liście obserwujących: przewija ją,
   zbiera nazwy i kopiuje do schowka (nic nie trafia na serwer).
 - **Rozszerzenie przeglądarki** (`extension/`, Chrome/Edge, Manifest V3) — działa
@@ -349,7 +349,10 @@ npm run test:live -- --anon               # tylko zapytania bez sesji
   maskowana (`--no-mask` ją pokazuje), a z list osób raport podaje tylko liczby.
 - Raport testowy „Zmian obserwujących” jest na końcu usuwany (`--keep-report` go zostawia).
 - Wynik: na ekranie i w `~/.osint-ig/test-na-zywo/raport-….md`. Przy odbiorze sesji
-  z rozszerzenia zamknij kartę aplikacji, inaczej to ona przejmie sesję.
+  z rozszerzenia zamknij kartę aplikacji, inaczej to ona przejmie sesję. Gdy rozszerzenie
+  nie odezwie się przez 3 minuty, test sam szuka sesji w Firefoksie.
+- Raport trafia od razu do schowka, jeśli system ma narzędzie do kopiowania (na Linuksie `xclip`,
+  `xsel` albo `wl-copy`); `--no-copy` to wyłącza.
 
 ### Endpointy API
 
@@ -474,9 +477,9 @@ npm run build:names  # nadpisuje api/names-data.json
 - Działa dla **profili publicznych**. Prywatne nie udostępniają treści i próbki.
 - Pobieranie jest **best-effort** — Instagram bywa kapryśny (limity, zmiany,
   prośba o logowanie). Przy niepowodzeniu wchodzi tryb ręczny.
-- Backend chodzi bez logowania do IG. Dla większej niezawodności komentarzy /
-  polubień trzeba by dołożyć sesję zalogowanego konta — świadomie tego nie
-  robimy (ToS, ryzyko blokady).
+- Analiza profilu działa też bez sesji IG, ale Instagram często odmawia takim
+  zapytaniom. Listy obserwujących, rolki i polubienia wymagają własnej sesji
+  (widok *Sesja IG*); to wbrew ToS i grozi blokadą konta, więc używaj pomocniczego.
 - Korzystaj zgodnie z [regulaminem Instagrama](https://help.instagram.com/581066165581870)
   i obowiązującym prawem.
 

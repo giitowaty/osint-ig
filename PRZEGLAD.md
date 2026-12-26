@@ -141,12 +141,12 @@ rozstrzygana głosowaniem źródeł (PESEL najwyższa waga). Runtime ładuje tyl
 
 | Element | Status |
 |---------|--------|
-| Front (wszystkie widoki), kolejka, pula kont, eksport, zapis IndexedDB | ✅ testy vitest (116: kolejka, limit i tempo, graf, bąbelki, bio, eksport PNG…) + uruchomienie w przeglądarce |
+| Front (wszystkie widoki), kolejka, pula kont, eksport, zapis IndexedDB | ✅ testy vitest ( kolejka, limit i tempo, graf, bąbelki, bio, eksport PNG…) + uruchomienie w przeglądarce |
 | Backend: parsowanie, analiza treści, słownik, ciasteczka, fallback GraphQL | ✅ testy (54 + 4 + 6 + 8) na mockach IG |
 | Bezpieczeństwo serwera (Host, Origin, import z Firefoksa) | ✅ testy `api/server-security.check.cjs` |
 | Moduł Pythona `social_analytics` | ✅ 58 testów (z `networkx`); bez niego testy grafu są pomijane |
 | Typecheck (`tsc -b`), lint (`eslint`), build produkcyjny | ✅ czyste |
-| Pobieranie z żywego Instagrama (`/api/profile`, listy, `whoami`) | 🟡 do sprawdzenia u Ciebie — środowisko dev nie ma dostępu do IG |
+| Pobieranie z żywego Instagrama (`/api/profile`, listy, `whoami`) | 🟡 do sprawdzenia u Ciebie: `npm run test:live` (kończy się raportem z werdyktem) |
 | Rozszerzenie w prawdziwym Chrome, import z Firefoksa na Twoim PC | 🟡 kod i testy OK, nie odpalone na żywo |
 
 ---

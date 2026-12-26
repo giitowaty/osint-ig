@@ -762,7 +762,7 @@ export function PeopleView() {
             <b className="font-heading text-xl">{stats.reels}</b> rolek
           </span>
         </div>
-        <div className="ml-auto flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs lg:ml-auto">
           <label className="flex items-center gap-1.5">
             <input
               type="checkbox"

@@ -85,7 +85,7 @@ function EngagementChart({ posts, followers }: { posts: Post[]; followers: numbe
   }
   return (
     <div className="flex flex-col gap-3">
-      <ToggleGroup type="single" size="sm" variant="outline" value={metric} onValueChange={(v) => v && setMetric(v as Metric)}>
+      <ToggleGroup type="single" className="max-w-full flex-wrap" size="sm" variant="outline" value={metric} onValueChange={(v) => v && setMetric(v as Metric)}>
         <ToggleGroupItem value="likes" className="h-7 px-2.5 text-[11px]">Polubienia</ToggleGroupItem>
         <ToggleGroupItem value="comments" className="h-7 px-2.5 text-[11px]">Komentarze</ToggleGroupItem>
         <ToggleGroupItem value="er" className="h-7 px-2.5 text-[11px]" disabled={!followers}>Zaangażowanie</ToggleGroupItem>

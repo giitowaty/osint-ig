@@ -14,7 +14,7 @@
  * maskowana, a z list osób raport podaje tylko liczby.
  * -------------------------------------------------------------------------- */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -35,11 +35,12 @@ Opcje:
   --limit=50                    ile osób pobrać z list i polubień
   --watch-limit=300             limit list w teście „Zmian obserwujących”
   --keep-report                 zostaw raport testowy „Zmian obserwujących” (domyślnie usuwany)
-  --no-mask                     pokaż w raporcie pełną nazwę własnego konta`;
+  --no-mask                     pokaż w raporcie pełną nazwę własnego konta
+  --no-copy                     nie kopiuj raportu do schowka`;
 
 /* --------------------------------- Opcje --------------------------------- */
 
-const KNOWN = new Set(["url", "pause", "target", "limit", "watch-limit", "keep-report", "no-mask", "firefox", "cookie-file", "anon", "help"]);
+const KNOWN = new Set(["url", "pause", "target", "limit", "watch-limit", "keep-report", "no-mask", "no-copy", "firefox", "cookie-file", "anon", "help"]);
 const opt = {};
 for (const a of process.argv.slice(2)) {
   const m = /^--([a-z-]+)(?:=(.*))?$/.exec(a);
@@ -174,21 +175,38 @@ function cookieHeaderFrom(text) {
   return [...jar].map(([n, v]) => `${n}=${v}`).join("; ");
 }
 
+const EXT_WAIT_MS = clamp(int(process.env.OSINT_TEST_EXT_WAIT_S, 180), 1, 600) * 1000;
+
+async function sessionFromFirefox() {
+  const { body } = await getJson("/api/import/firefox");
+  const c = body.candidates && body.candidates[0];
+  if (!c) throw new Error(body.error || "W Firefoksie nie znaleziono zalogowanej sesji Instagrama.");
+  return { cookie: c.cookie, source: `Firefox (profil ${c.profile})` };
+}
+
 async function sessionFromExtension() {
   console.log("\n→ Kliknij ikonę rozszerzenia OSINT-IG Collector → „Połącz z aplikacją OSINT-IG”. Czekam do 3 minut…");
   console.log("  Zamknij na ten czas kartę z aplikacją OSINT-IG, inaczej to ona odbierze sesję.");
   console.log("  Sprawdź też, czy okienko rozszerzenia pokazuje „zalogowano jako @…” (to poprawka wersji 0.3.2).");
-  const deadline = Date.now() + 180_000;
+  console.log("  Nie masz rozszerzenia? Poczekaj, po 3 minutach test sam poszuka sesji w Firefoksie (albo od razu: --firefox).");
+  const deadline = Date.now() + EXT_WAIT_MS;
+  let shown = Infinity;
   while (Date.now() < deadline) {
+    // Bez licznika czekanie wygląda jak zawieszony program.
+    const left = Math.ceil((deadline - Date.now()) / 1000);
+    if (TTY) process.stdout.write(`\r  … czekam na rozszerzenie, zostało ${left} s (Ctrl+C przerywa test) `);
+    else if (shown - left >= 30) { console.log(`  … czekam na rozszerzenie, zostało ${left} s`); shown = left; }
     try {
       const r = await fetch(`${BASE}/api/extension/pending`, { headers: { "x-osint-bridge": "1" }, signal: AbortSignal.timeout(5000) });
       if (r.ok) {
         const { pending } = await r.json();
+        if (TTY && pending && pending.text) process.stdout.write("\n");
         if (pending && pending.text) return { cookie: cookieHeaderFrom(pending.text), source: "rozszerzenie", transferId: pending.id };
       }
     } catch { /* serwer chwilowo zajęty — kolejna próba */ }
     await sleep(1000);
   }
+  if (TTY) process.stdout.write("\n");
   return null;
 }
 
@@ -207,15 +225,13 @@ async function obtainSession() {
     const file = path.resolve(String(opt["cookie-file"]).replace(/^~(?=$|\/)/, os.homedir()));
     return { session: { cookie: cookieHeaderFrom(fs.readFileSync(file, "utf8")), source: "plik" } };
   }
-  if (opt.firefox) {
-    const { body } = await getJson("/api/import/firefox");
-    const c = body.candidates && body.candidates[0];
-    if (!c) throw new Error(body.error || "W Firefoksie nie znaleziono zalogowanej sesji Instagrama.");
-    return { session: { cookie: c.cookie, source: `Firefox (profil ${c.profile})` } };
-  }
+  if (opt.firefox) return { session: await sessionFromFirefox() };
   const s = await sessionFromExtension();
-  if (!s) throw new Error("Nie odebrano sesji z rozszerzenia w 3 minuty. Spróbuj ponownie, albo użyj --firefox lub --cookie-file=PLIK.");
-  return { session: s };
+  if (s) return { session: s };
+  console.log("  Rozszerzenie się nie odezwało, szukam sesji w Firefoksie…");
+  try { return { session: await sessionFromFirefox() }; } catch (e) {
+    throw new Error(`Nie odebrano sesji z rozszerzenia, a Firefox też jej nie ma (${e.message}). Spróbuj ponownie albo użyj --cookie-file=PLIK.`);
+  }
 }
 
 /* ------------------------------ Kroki testu ------------------------------ */
@@ -370,6 +386,18 @@ const startedAt = new Date();
 let info = {};
 let finished = false;
 
+/** Kopiuje raport do schowka, jeśli system ma do tego narzędzie. Raport nie zawiera ciasteczek. */
+function copyToClipboard(text) {
+  if (opt["no-copy"]) return false;
+  const env = process.env;
+  const tools = process.platform === "darwin" ? [["pbcopy"]]
+    : process.platform === "win32" ? [["clip"]]
+    : [...(env.WAYLAND_DISPLAY ? [["wl-copy"]] : []), ...(env.DISPLAY ? [["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]] : [])];
+  // clip.exe czyta polskie znaki poprawnie tylko w UTF-16LE.
+  const input = process.platform === "win32" ? Buffer.from(`\ufeff${text}`, "utf16le") : text;
+  return tools.some(([cmd, ...args]) => spawnSync(cmd, args, { input, stdio: ["pipe", "ignore", "ignore"], timeout: 3000 }).status === 0);
+}
+
 function finish(interrupted) {
   if (finished) return;
   finished = true;
@@ -385,7 +413,10 @@ function finish(interrupted) {
     fs.writeFileSync(file, text + "\n");
   } catch { file = ""; }
   console.log(`\n${"=".repeat(72)}\n${text}\n${"=".repeat(72)}`);
-  if (file) console.log(`\nRaport zapisany: ${file}\nWklej go Claude'owi do analizy.`);
+  if (file) console.log(`\nRaport zapisany: ${file}`);
+  console.log(copyToClipboard(text)
+    ? "Raport jest już w schowku: przejdź do rozmowy z Claude'em i wciśnij Ctrl+V."
+    : "Wklej go Claude'owi do analizy (w terminalu kopiuje Ctrl+Shift+C, samo Ctrl+C przerywa program).");
   if (child) child.kill();
   process.exitCode = interrupted ? 130 : failed ? 1 : 0;
 }

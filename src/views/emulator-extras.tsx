@@ -316,6 +316,7 @@ export function NamesPanel({ items, reload }: { items: EmuItem[]; reload: () => 
         <div className="flex flex-wrap gap-2">
           <Button
             size="xs"
+            className="h-auto min-h-6 max-w-full shrink whitespace-normal"
             disabled={!account || busy}
             onClick={async () => {
               setBusy(true)

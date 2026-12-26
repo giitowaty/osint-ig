@@ -241,7 +241,8 @@ function readSessions(): SessionEntry[] {
           account: String(e.account || ""),
           verifying: false,
           verifiedAt: e.verifiedAt,
-          meta: e.meta,
+          // Niepełny zapis (bez listy nazw ciasteczek) wywracał widok „Sesja IG”.
+          meta: validMeta(e.meta),
         }))
     }
   } catch {
@@ -292,10 +293,13 @@ function migrateCookie(v: string) {
   return v && !v.includes("=") ? `sessionid=${v}` : v
 }
 
+function validMeta(m: SessionMeta | null | undefined): SessionMeta | undefined {
+  return m && Array.isArray(m.names) ? m : undefined
+}
+
 function readMeta(): SessionMeta | undefined {
   try {
-    const m = JSON.parse(lsGet("osint-ig-session-meta") || "null")
-    return m && Array.isArray(m.names) ? m : undefined
+    return validMeta(JSON.parse(lsGet("osint-ig-session-meta") || "null"))
   } catch {
     return undefined
   }

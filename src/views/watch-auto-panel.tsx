@@ -302,7 +302,7 @@ export function AutoPanel({ initialUser, onSelect }: { initialUser: string; onSe
           </div>
           <Button size="sm" variant="outline" disabled={!(user || initialUser).trim()} onClick={add}>
             <PlusIcon data-icon="inline-start" />
-            Dodaj do automatycznego sprawdzania
+            Dodaj do sprawdzania
           </Button>
         </div>
 

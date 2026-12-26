@@ -472,6 +472,18 @@ describe("zapis ustawień tempa i limitu", () => {
     expect(s2.getState().queue.delayMs).toBe(12_000)
   })
 
+  it("konto z niepełnym opisem ciasteczek zostaje, a sam opis jest pomijany (widok „Sesja IG” nie pada)", async () => {
+    const { m, ls } = memory()
+    const entry = (id: string, meta: unknown) => ({ id, cookie: `sessionid=${id}`, account: `konto_${id}`, meta })
+    m.set("osint-ig-sessions", JSON.stringify([entry("1", { userId: "1" }), entry("2", { userId: "2", names: ["sessionid"] })]))
+    vi.stubGlobal("localStorage", ls)
+    vi.resetModules()
+    const { sessions } = (await import("./store")).getState()
+    expect(sessions.map((x) => x.id)).toEqual(["1", "2"])
+    expect(sessions[0].meta).toBeUndefined()
+    expect(sessions[1].meta?.names).toEqual(["sessionid"])
+  })
+
   it("brak lub uszkodzony zapis limitu = wartość domyślna, a nie „bez limitu”", async () => {
     for (const stored of [undefined, "abc", "", "-3"]) {
       const { m, ls } = memory()
