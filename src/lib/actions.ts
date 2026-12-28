@@ -1,5 +1,7 @@
 /* Akcje aplikacji: łączą klienta API z magazynem stanu i logiem aktywności. */
 
+import { toast } from "sonner"
+
 import { AppError, getHealth, importFirefoxSessions, streamJob } from "./api"
 import {
   finishJob,
@@ -19,13 +21,14 @@ import {
   acquireSession,
   allAtLimit,
   addSessionSlot,
+  sessionSlotFor,
   removeSession,
   patchSessionEntry,
   hasAnySession,
 } from "./store"
 import { parseCookieInput, toHeader, type CookieBundle } from "./cookies"
 import { apiBase } from "./runtime"
-import type { ApiErrorBody, FirefoxCandidate, FollowerPerson, FollowersPage, FriendList, ProfilePayload, Whoami } from "./types"
+import type { ApiErrorBody, FirefoxCandidate, FollowerPerson, FollowersPage, FriendList, LoginResult, ProfilePayload, Whoami } from "./types"
 import { flushSaved } from "./persist"
 import { formatWait, jitter, msToMidnight } from "./pace"
 
@@ -483,7 +486,47 @@ export function applyPastedList(username: string, type: "followers" | "following
   return users.length
 }
 
-/** Zapisuje cookie i weryfikuje, z jakiego konta korzysta sesja. */
+/**
+ * Otwiera okno przeglądarki ze stroną logowania Instagrama i podłącza konto, na
+ * które użytkownik się zaloguje. `onDone` ponawia to, co bez sesji się nie udało.
+ */
+export async function loginWithWindow(onDone?: () => void) {
+  const current = getState().login
+  if (current && "jobId" in current) return
+  const { id, signal } = startJob("login", "Logowanie na Instagrama")
+  setState({ login: { jobId: id } })
+  try {
+    const r = await streamJob<LoginResult>("/api/login", {
+      signal,
+      headers: { "x-osint-bridge": "1" },
+      onEvent: (ev) => jobEvent(id, ev),
+      onStart: (s) => setJobTrace(id, s.traceId),
+    })
+    patchSessionEntry(sessionSlotFor(r.userId), {
+      cookie: r.cookie,
+      account: r.who?.username ?? "",
+      verifying: false,
+      error: r.error ?? undefined,
+      verifiedAt: r.who ? Date.now() : undefined,
+      meta: { names: r.names, expires: r.expires ?? undefined, format: "login", importedAt: Date.now(), avatar: r.who?.avatar, userId: r.userId ?? undefined },
+    })
+    finishJob(id, "ok")
+    setState({ login: undefined })
+    if (r.who) {
+      toast.success(`Zalogowano jako @${r.who.username}`)
+      onDone?.()
+    } else {
+      toast.warning("Zalogowano, ale nie udało się sprawdzić konta", { description: r.error?.message })
+      navigate("session")
+    }
+  } catch (e) {
+    const error = asBody(e)
+    const cancelled = error.code === "CANCELLED"
+    finishJob(id, cancelled ? "cancelled" : "error", cancelled ? undefined : error)
+    setState({ login: cancelled ? undefined : { error, retry: () => void loginWithWindow(onDone) } })
+  }
+}
+
 /** Podłącza konto IG z dowolnego formatu ciasteczek i od razu je weryfikuje. */
 export async function connectCookies(input: string | CookieBundle) {
   const b = typeof input === "string" ? parseCookieInput(input) : input
@@ -580,11 +623,7 @@ export async function importFromFirefox(): Promise<{ added?: FirefoxCandidate; n
 
 /** Podłącza wskazane konto z Firefoksa do puli (odświeża istniejące zamiast dublować). */
 export async function connectFirefoxCandidate(c: FirefoxCandidate) {
-  const existing = c.userId
-    ? getState().sessions.find((e) => e.id === c.userId || e.meta?.userId === c.userId)
-    : undefined
-  const id = existing ? existing.id : addSessionSlot()
-  await connectCookiesTo(id, c.cookie)
+  await connectCookiesTo(sessionSlotFor(c.userId), c.cookie)
 }
 
 /** Weryfikuje jedno konto puli (whoami) i aktualizuje jego dane/status. */

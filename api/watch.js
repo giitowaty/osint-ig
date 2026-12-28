@@ -18,6 +18,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
+const { browserCandidates } = require("./browsers");
 
 const DATA_DIR = process.env.OSINT_DATA_DIR || path.join(os.homedir(), ".osint-ig");
 const REPORTS_DIR = path.join(DATA_DIR, "raporty");
@@ -225,19 +226,7 @@ ${blocks}
 </body></html>`;
 }
 
-/** Edge/Chrome/Chromium do zapisu PDF (bez dodatkowych bibliotek). */
-function browserCandidates() {
-  const env = process.env.OSINT_BROWSER ? [process.env.OSINT_BROWSER] : [];
-  if (process.platform === "win32") {
-    const roots = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean);
-    return [...env, ...roots.flatMap((r) => [path.join(r, "Microsoft", "Edge", "Application", "msedge.exe"), path.join(r, "Google", "Chrome", "Application", "chrome.exe")])];
-  }
-  if (process.platform === "darwin") {
-    return [...env, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Chromium.app/Contents/MacOS/Chromium", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"];
-  }
-  return [...env, "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"];
-}
-
+/** Zapis PDF przez zainstalowaną przeglądarkę (bez dodatkowych bibliotek). */
 async function htmlToPdf(htmlFile) {
   const pdf = htmlFile.replace(/\.html$/, ".pdf");
   const errors = [];

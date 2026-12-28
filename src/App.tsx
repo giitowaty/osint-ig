@@ -6,6 +6,7 @@ import { JobsList, LogStream } from "@/components/activity"
 import { AppSidebar } from "@/components/app-sidebar"
 import { CommandMenu } from "@/components/command-menu"
 import { ErrorBoundary } from "@/components/error-boundary"
+import { LoginDialog } from "@/components/login"
 import { openQueue, QueueIndicator, QueueSheet } from "@/components/queue-sheet"
 import { useTheme } from "@/components/theme-provider"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
@@ -315,6 +316,7 @@ export default function App() {
       <ErrorBoundary scope="Kolejka">
         <QueueSheet />
       </ErrorBoundary>
+      <LoginDialog />
       <Toaster position="bottom-right" />
     </SidebarProvider>
   )

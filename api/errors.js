@@ -18,7 +18,7 @@ const CODES = {
   SESSION_MISSING: {
     status: 401,
     message: "Brak cookie sesji IG.",
-    hint: "Wklej sessionid w ustawieniach sesji. Używaj konta pomocniczego, nie głównego.",
+    hint: "Zaloguj się w zakładce Sesja IG. Używaj konta pomocniczego, nie głównego.",
   },
   IG_NOT_FOUND: {
     status: 404,
@@ -33,7 +33,7 @@ const CODES = {
   IG_LOGIN_REQUIRED: {
     status: 502,
     message: "Instagram zażądał logowania zamiast zwrócić dane.",
-    hint: "IG blokuje anonimowe zapytania z tego adresu IP. Odczekaj, zmień sieć albo uzupełnij dane ręcznie.",
+    hint: "Instagram odmawia bez logowania. Zaloguj się w zakładce Sesja IG, odczekaj albo uzupełnij dane ręcznie.",
   },
   IG_FORBIDDEN: {
     status: 403,
@@ -43,12 +43,12 @@ const CODES = {
   IG_SESSION_INVALID: {
     status: 401,
     message: "Instagram odrzucił cookie sesji.",
-    hint: "Cookie wygasło albo zostało unieważnione (wylogowanie, zmiana hasła). Pobierz nowy sessionid.",
+    hint: "Sesja wygasła albo została unieważniona (wylogowanie, zmiana hasła). Zaloguj się jeszcze raz w zakładce Sesja IG.",
   },
   IG_CHECKPOINT: {
     status: 403,
     message: "Instagram wymaga weryfikacji konta sesji (checkpoint).",
-    hint: "Zaloguj się na to konto w przeglądarce i przejdź weryfikację. Do tego czasu sesja nie zadziała.",
+    hint: "Zaloguj się jeszcze raz w zakładce Sesja IG i przejdź weryfikację w otwartym oknie. Do tego czasu sesja nie zadziała.",
   },
   IG_PRIVATE: {
     status: 403,
@@ -74,6 +74,31 @@ const CODES = {
     status: 504,
     message: "Instagram nie odpowiedział w wyznaczonym czasie.",
     hint: "Połączenie jest wolne albo IG celowo opóźnia odpowiedzi. Spróbuj ponownie.",
+  },
+  LOGIN_NO_BROWSER: {
+    status: 503,
+    message: "Nie znaleziono przeglądarki Chrome ani Edge.",
+    hint: "Zainstaluj Google Chrome albo połącz konto innym sposobem w zakładce Sesja IG.",
+  },
+  LOGIN_WINDOW_FAILED: {
+    status: 503,
+    message: "Okno logowania się nie otworzyło.",
+    hint: "Spróbuj jeszcze raz. Jeśli to nie pomoże, połącz konto innym sposobem w zakładce Sesja IG.",
+  },
+  LOGIN_BUSY: {
+    status: 409,
+    message: "Okno logowania jest już otwarte.",
+    hint: "Dokończ w nim logowanie albo je zamknij i spróbuj jeszcze raz.",
+  },
+  LOGIN_CLOSED: {
+    status: 409,
+    message: "Okno zamknięto przed zalogowaniem.",
+    hint: "Otwórz je jeszcze raz i zaloguj się na Instagramie. Zamknie się samo.",
+  },
+  LOGIN_TIMEOUT: {
+    status: 504,
+    message: "Minął czas na zalogowanie.",
+    hint: "Otwórz okno jeszcze raz i zaloguj się na Instagramie.",
   },
   IMAGE_BLOCKED: {
     status: 400,

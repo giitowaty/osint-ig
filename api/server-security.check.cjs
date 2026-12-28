@@ -29,7 +29,7 @@ test("loopback Host is accepted", async () => {
 });
 
 test("foreign Host is rejected (DNS rebinding) for API, Firefox import and static files", async () => {
-  for (const path of ["/api/health", "/api/import/firefox", "/", "/index.html"]) {
+  for (const path of ["/api/health", "/api/import/firefox", "/api/login", "/", "/index.html"]) {
     const r = await get(path, { Host: `attacker.example:${port}` });
     assert.equal(r.status, 421, path);
     assert.doesNotMatch(r.body, /candidates/);
@@ -37,7 +37,7 @@ test("foreign Host is rejected (DNS rebinding) for API, Firefox import and stati
 });
 
 test("cross-site Origin cannot trigger API side effects (CSRF)", async () => {
-  for (const path of ["/api/cooldown/reset", "/api/cache/clear", "/api/import/firefox"]) {
+  for (const path of ["/api/cooldown/reset", "/api/cache/clear", "/api/import/firefox", "/api/login"]) {
     const r = await get(path, { Host: `127.0.0.1:${port}`, Origin: "https://attacker.example" });
     assert.equal(r.status, 403, path);
     assert.equal(JSON.parse(r.body).error.code, "FORBIDDEN_ORIGIN");
@@ -45,6 +45,12 @@ test("cross-site Origin cannot trigger API side effects (CSRF)", async () => {
   }
   const sandboxed = await get("/api/cache/clear", { Host: `127.0.0.1:${port}`, Origin: "null" });
   assert.equal(sandboxed.status, 403);
+});
+
+test("login window cannot be opened by a plain link or image (no Origin, no app header)", async () => {
+  const r = await get("/api/login", { Host: `127.0.0.1:${port}` });
+  assert.equal(r.status, 403);
+  assert.equal(JSON.parse(r.body).error.code, "FORBIDDEN");
 });
 
 test("same-origin and allowed app origins keep working", async () => {

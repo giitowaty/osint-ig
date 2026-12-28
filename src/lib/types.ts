@@ -163,6 +163,20 @@ export interface Whoami {
   via?: string
 }
 
+/** Wynik logowania w osobnym oknie (/api/login). */
+export interface LoginResult {
+  ok: true
+  /** Gotowy nagłówek Cookie, jak przy „Wklej”. */
+  cookie: string
+  names: string[]
+  userId: string | null
+  /** Wygaśnięcie sessionid w ms. */
+  expires: number | null
+  /** Konto sprawdzone zaraz po zalogowaniu. null, gdy się nie udało: powód jest w `error`. */
+  who: Whoami | null
+  error: ApiErrorBody | null
+}
+
 /** Wynik autotestu połączenia z Instagramem (/api/selftest). */
 export interface SelftestCheck {
   id: string

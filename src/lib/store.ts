@@ -86,7 +86,7 @@ export interface JobStep {
 
 export interface Job {
   id: string
-  kind: "profile" | "list" | "whoami" | "reels" | "selftest"
+  kind: "profile" | "list" | "whoami" | "login" | "reels" | "selftest"
   label: string
   target?: string
   status: "running" | "ok" | "error" | "cancelled"
@@ -166,6 +166,8 @@ export interface State {
   session: SessionState
   /** Pula kont sesji IG (konto podstawowe + dodatkowe). */
   sessions: SessionEntry[]
+  /** Logowanie w osobnym oknie: trwające zadanie albo błąd ostatniej próby. */
+  login?: { jobId: string } | { error: ApiErrorBody; retry: () => void }
   /** Przypisanie profil -> id konta z puli (strategia: jedno konto na profil). */
   routing: Record<string, string>
   dockOpen: boolean
@@ -548,6 +550,24 @@ export function setSession(patch: Partial<SessionState>) {
 export function addSessionSlot(): string {
   const id = tmpId()
   commitSessions([...getState().sessions, { id, cookie: "", account: "", verifying: false }])
+  return id
+}
+
+/** ID konta zaszyte w wartości sessionid ("123%3A…"). */
+const cookieUserId = (cookie: string) => /(?:^|;\s*)sessionid=(\d+)(?:%3A|:)/i.exec(cookie)?.[1]
+
+/**
+ * Miejsce w puli na zalogowane konto: jego dotychczasowy wiersz, inaczej pusty albo
+ * z niedziałającą sesją (z nowym id, żeby nie przejąć cudzego licznika), inaczej nowy.
+ */
+export function sessionSlotFor(userId: string | null): string {
+  const { sessions } = getState()
+  const own = userId && sessions.find((e) => [e.id, e.meta?.userId, cookieUserId(e.cookie)].includes(userId))
+  if (own) return own.id
+  const free = sessions.find((e) => !e.cookie || ["IG_SESSION_INVALID", "IG_CHECKPOINT"].includes(e.error?.code ?? ""))
+  if (!free) return addSessionSlot()
+  const id = tmpId()
+  commitSessions(sessions.map((e) => (e === free ? { id, cookie: "", account: "", verifying: false } : e)))
   return id
 }
 

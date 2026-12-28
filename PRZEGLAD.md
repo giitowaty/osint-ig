@@ -28,7 +28,7 @@ FastAPI) wymaga `pip install -r social_analytics/requirements.txt`.
 
 ```
 src/               – front React: widoki (src/views), komponenty, logika (src/lib)
-  lib/actions.ts   – analiza, kolejka kont, pula sesji, import z Firefoksa
+  lib/actions.ts   – analiza, kolejka kont, pula sesji, logowanie, import z Firefoksa
   lib/store.ts     – stan aplikacji + pula kont (routing: jedno konto na profil)
   lib/graph.ts     – graf powiązań, centralności, społeczności
   lib/persist.ts   – zapis sesji badawczej i checkpointów kolejki (IndexedDB)
@@ -36,6 +36,8 @@ api/server.js      – backend: proxy do IG, SSE z krokami, serwowanie dist/
 api/instagram.js   – zapytania do IG, cooldown per konto, losowe tempo list
 api/normalize.js   – normalizacja profilu/postów, powiązania, szacunek płci
 api/content.js     – kategorie treści, wydźwięk, zainteresowania
+api/login-window.js – okno logowania na Instagrama (Chrome/Edge), odbiór sesji
+api/browsers.js    – szukanie zainstalowanych przeglądarek (okno logowania, PDF)
 api/firefox-cookies.js – odczyt sesji IG z lokalnego profilu Firefoksa
 api/extension-bridge.js – lokalny most z rozszerzeniem przeglądarki
 extension/         – rozszerzenie Chrome/Edge (MV3)
@@ -55,6 +57,7 @@ stron (ochrona przed DNS rebinding i CSRF).
 |----------|------|
 | `GET /api/profile?username=` | profil + posty + powiązania + analiza treści (SSE z `stream=1`) |
 | `GET /api/whoami` (nagłówek `x-ig-session`/`x-ig-cookies`) | weryfikuje sesję, zwraca zalogowane konto |
+| `GET /api/login` | okno logowania na Instagrama, zwraca gotową sesję (tylko z tego komputera) |
 | `GET /api/list?username=&type=followers\|following` | lista przez sesję IG (paginacja, losowe pauzy) |
 | `GET /api/followers/page?username=&userId=` | jedna strona obserwujących (kolejka z checkpointami) |
 | `GET /api/import/firefox` | sesja IG z lokalnego Firefoksa (tylko z tego komputera) |
@@ -118,13 +121,12 @@ liczby. Dlatego są trzy drogi zdobycia list, w kolejności od najbezpieczniejsz
    Najbezpieczniejsze dla IP/konta (wygląda jak normalne użycie).
 2. **Bookmarklet** (`src/lib/collector.ts`) — przeciągany przycisk, uruchamiasz na
    stronie listy obserwujących; przewija i kopiuje nazwy. Też Twoja sesja/IP.
-3. **Backend `/api/list` z cookie sesji** — wklejasz `sessionid`, backend sam
+3. **Backend `/api/list` z sesją IG** — klikasz **Zaloguj się**, a backend sam
    pobiera listy (także batch dla wszystkich kont). Wygodne, ale zapytania idą
    z IP serwera — **odpalaj lokalnie, nie na VPS**.
 
-Co robi skrypt sam: po jednorazowym podaniu sesji **backend pobiera listy
-automatycznie**. Czego nie zrobi: samo **zdobycie** cookie (jest chronione w
-przeglądarce) — ten jeden krok zawsze jest „Twój”.
+Logujesz się raz, w oknie Instagrama, które otwiera program. Hasła program nie
+widzi; dostaje samą sesję i dalej **pobiera listy automatycznie**.
 
 ---
 
@@ -141,9 +143,10 @@ rozstrzygana głosowaniem źródeł (PESEL najwyższa waga). Runtime ładuje tyl
 
 | Element | Status |
 |---------|--------|
-| Front (wszystkie widoki), kolejka, pula kont, eksport, zapis IndexedDB | ✅ testy vitest ( kolejka, limit i tempo, graf, bąbelki, bio, eksport PNG…) + uruchomienie w przeglądarce |
+| Front (wszystkie widoki), kolejka, pula kont, eksport, zapis IndexedDB | ✅ testy vitest (kolejka, logowanie, limit i tempo, graf, bąbelki, bio, eksport PNG…) + uruchomienie w przeglądarce |
 | Backend: parsowanie, analiza treści, słownik, ciasteczka, fallback GraphQL | ✅ testy (54 + 4 + 6 + 8) na mockach IG |
-| Bezpieczeństwo serwera (Host, Origin, import z Firefoksa) | ✅ testy `api/server-security.check.cjs` |
+| Bezpieczeństwo serwera (Host, Origin, import z Firefoksa, okno logowania) | ✅ testy `api/server-security.check.cjs` |
+| Okno logowania | ✅ testy `api/login-window.check.cjs` z prawdziwą przeglądarką i podstawioną stroną; 🟡 logowanie na prawdziwym Instagramie niesprawdzone |
 | Moduł Pythona `social_analytics` | ✅ 58 testów (z `networkx`); bez niego testy grafu są pomijane |
 | Typecheck (`tsc -b`), lint (`eslint`), build produkcyjny | ✅ czyste |
 | Pobieranie z żywego Instagrama (`/api/profile`, listy, `whoami`) | 🟡 do sprawdzenia u Ciebie: `npm run test:live` (kończy się raportem z werdyktem) |
@@ -170,5 +173,4 @@ rozstrzygana głosowaniem źródeł (PESEL najwyższa waga). Runtime ładuje tyl
 - Test end-to-end z żywym Instagramem na osobnym koncie i aktualizacja
   identyfikatorów zapytań GraphQL (`doc_id`), gdy IG je zmieni.
 - Krótka notka o bezpiecznym użyciu (konto pomocnicze, domowe IP) przy pierwszym uruchomieniu.
-- Przycisk w rozszerzeniu „wyślij prosto do OSINT-IG” (bez kopiuj-wklej).
 - Integracja Graph API dla własnych kont (jedyna „czysta” droga do followersów).

@@ -4,8 +4,9 @@
  * na końcu raport z analizą, co nie działa i czyja to wina (program, Instagram,
  * sesja, sieć).
  *
- *   npm run test:live                        sesja z rozszerzenia (kliknij „Połącz”)
+ *   npm run test:live                        otwiera okno, w którym logujesz się na Instagrama
  *   npm run test:live -- --firefox           sesja z Firefoksa na tym komputerze
+ *   npm run test:live -- --extension         sesja z rozszerzenia (kliknij „Połącz”)
  *   npm run test:live -- --cookie-file=PLIK  ciasteczka z pliku (dowolny format z widoku Sesja IG)
  *   npm run test:live -- --anon              tylko zapytania bez sesji
  *
@@ -16,6 +17,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,8 +26,9 @@ import { Worker } from "node:worker_threads";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const USAGE = `Test na żywo OSINT-IG (prawdziwy Instagram, tylko odczyt)
 
-  npm run test:live                        sesja z rozszerzenia: kliknij w nim „Połącz z aplikacją OSINT-IG”
+  npm run test:live                        otwiera okno Chrome albo Edge, w którym logujesz się na Instagrama
   npm run test:live -- --firefox           sesja z Firefoksa na tym komputerze
+  npm run test:live -- --extension         sesja z rozszerzenia: kliknij w nim „Połącz z aplikacją OSINT-IG”
   npm run test:live -- --cookie-file=PLIK  ciasteczka z pliku (paczka z rozszerzenia, nagłówek Cookie, JSON, cookies.txt, sam sessionid)
   npm run test:live -- --anon              tylko zapytania bez sesji
 
@@ -41,7 +44,7 @@ Opcje:
 
 /* --------------------------------- Opcje --------------------------------- */
 
-const KNOWN = new Set(["url", "pause", "target", "limit", "watch-limit", "keep-report", "no-mask", "no-copy", "firefox", "cookie-file", "anon", "help"]);
+const KNOWN = new Set(["url", "pause", "target", "limit", "watch-limit", "keep-report", "no-mask", "no-copy", "firefox", "extension", "cookie-file", "anon", "help"]);
 const opt = {};
 for (const a of process.argv.slice(2)) {
   const m = /^--([a-z-]+)(?:=(.*))?$/.exec(a);
@@ -52,7 +55,7 @@ if (opt.help) { console.log(USAGE); process.exit(0); }
 
 const int = (v, d) => (Number.isFinite(Number(v)) && v !== true && v !== "" ? Math.round(Number(v)) : d);
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
-const BASE = String(opt.url || process.env.OSINT_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+let BASE = String(opt.url || process.env.OSINT_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
 const PAUSE_MS = clamp(int(opt.pause, 12), 0, 600) * 1000;
 const TARGET = String(opt.target || "instagram").replace(/^@+/, "").toLowerCase();
 const LIMIT = clamp(int(opt.limit, 50), 1, 500);
@@ -60,8 +63,8 @@ const WATCH_LIMIT = clamp(int(opt["watch-limit"], 300), 50, 2000);
 const MASK = !opt["no-mask"];
 const KEEP = !!opt["keep-report"];
 if (!/^[a-z0-9._]{1,30}$/.test(TARGET)) { console.error(`Niepoprawna nazwa profilu: ${TARGET}`); process.exit(64); }
-if ([opt.firefox, opt["cookie-file"], opt.anon].filter(Boolean).length > 1) {
-  console.error("Wybierz jedno źródło sesji: --firefox, --cookie-file albo --anon."); process.exit(64);
+if ([opt.firefox, opt.extension, opt["cookie-file"], opt.anon].filter(Boolean).length > 1) {
+  console.error("Wybierz jedno źródło sesji: --firefox, --extension, --cookie-file albo --anon."); process.exit(64);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -78,18 +81,32 @@ async function health() {
   } catch { return null; }
 }
 
+/** Wolny port: najpierw wskazany, a gdy zajęty, dowolny inny. */
+const freePort = (wanted) => new Promise((resolve) => {
+  const probe = net.createServer();
+  probe.once("error", () => resolve(freePort(0)));
+  probe.listen(wanted, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+});
+
 let child = null;
+/** Działający serwer tej samej wersji co ten folder. Gdy go nie ma (albo działa inna wersja), uruchamia własny. */
 async function ensureServer() {
+  const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   let h = await health();
-  if (h) return h;
+  if (h && (h.version === version || opt.url || process.env.OSINT_URL)) return h;
   const u = new URL(BASE);
   if (!/^(127\.0\.0\.1|localhost)$/.test(u.hostname)) throw new Error(`Serwer nie odpowiada pod ${BASE}.`);
-  console.log(`Serwer OSINT-IG nie działa pod ${BASE} — uruchamiam go na czas testu…`);
+  console.log(h ? `Pod ${BASE} działa inna wersja programu (${h.version}). Na czas testu uruchamiam obok wersję ${version}…`
+    : "Uruchamiam serwer OSINT-IG na czas testu…");
+  const port = await freePort(Number(u.port) || 80);
+  BASE = `http://127.0.0.1:${port}`;
+  // Zerwane stdin zamyka serwer (OSINT_SIDECAR), więc nie zostaje po zamknięciu okna z testem.
   child = spawn(process.execPath, [path.join(ROOT, "api/server.js")], {
-    cwd: ROOT, env: { ...process.env, PORT: u.port || "80" }, stdio: "ignore",
+    cwd: ROOT, env: { ...process.env, PORT: String(port), OSINT_SIDECAR: "1" }, stdio: ["pipe", "ignore", "ignore"],
   });
+  h = null;
   for (let i = 0; i < 60 && !h; i++) { await sleep(250); h = await health(); }
-  if (!h) throw new Error(`Nie udało się uruchomić serwera (port ${u.port} zajęty przez inny program?).`);
+  if (!h) throw new Error(`Nie udało się uruchomić serwera (port ${port}).`);
   return h;
 }
 
@@ -100,8 +117,8 @@ async function getJson(pathname) {
 }
 
 /** Zadanie serwera (SSE, jak w aplikacji). Zwraca { result } albo { error } oraz zdarzenia trace. */
-async function job(pathname, session) {
-  const headers = { Accept: "text/event-stream" };
+async function job(pathname, session, onEvent = () => {}) {
+  const headers = { Accept: "text/event-stream", "x-osint-bridge": "1" };
   if (session) headers["x-ig-cookies"] = session.cookie;
   let res;
   try {
@@ -132,7 +149,7 @@ async function job(pathname, session) {
       }
       if (!data) continue;
       const payload = JSON.parse(data);
-      if (event === "trace") trace.push(payload);
+      if (event === "trace") { trace.push(payload); onEvent(payload); }
       else if (event === "result") return { result: payload, trace };
       else if (event === "error") return { error: payload, trace };
     }
@@ -178,6 +195,17 @@ function cookieHeaderFrom(text) {
 
 const EXT_WAIT_MS = clamp(int(process.env.OSINT_TEST_EXT_WAIT_S, 180), 1, 600) * 1000;
 
+/** Okno logowania: użytkownik loguje się na instagram.com, a serwer oddaje gotową sesję. */
+async function sessionFromWindow() {
+  console.log("\n→ Otwieram okno Instagrama. Zaloguj się w nim na konto pomocnicze, nie główne. Potem samo się zamknie.");
+  console.log("  Hasło wpisujesz na stronie Instagrama, program go nie widzi. Nie widzisz okna? Poszukaj go na pasku zadań.");
+  const { result, error } = await job("/api/login", null, (ev) => {
+    if (ev.type === "step" && ev.stage === "login" && ev.status === "start") console.log(`  … ${ev.label}`);
+  });
+  if (error) throw Object.assign(new Error(error.message), { code: error.code, detail: error.detail });
+  return { cookie: result.cookie, source: "okno logowania" };
+}
+
 async function sessionFromFirefox() {
   const { body } = await getJson("/api/import/firefox");
   const c = body.candidates && body.candidates[0];
@@ -208,7 +236,6 @@ async function sessionFromExtension() {
   console.log("  Zamknij na ten czas kartę z aplikacją OSINT-IG, inaczej to ona odbierze sesję.");
   console.log("  Sprawdź też, czy okienko rozszerzenia pokazuje „zalogowano jako @…” (to poprawka wersji 0.3.2).");
   console.log("  Nie klikaj w to okno: zaznaczenie tekstu wstrzymuje test. Jeśli licznik stoi, wciśnij Esc.");
-  console.log("  Nie masz rozszerzenia? Poczekaj, po 3 minutach test sam poszuka sesji w Firefoksie (albo od razu: --firefox).");
   let pending = null;
   const worker = new Worker(POLL_WORKER, { eval: true, workerData: { url: `${BASE}/api/extension/pending` } });
   worker.on("message", (m) => { pending = m; });
@@ -240,11 +267,17 @@ async function obtainSession() {
     return { session: { cookie: cookieHeaderFrom(fs.readFileSync(file, "utf8")), source: "plik" } };
   }
   if (opt.firefox) return { session: await sessionFromFirefox() };
-  const s = await sessionFromExtension();
-  if (s) return { session: s };
-  console.log("  Rozszerzenie się nie odezwało, szukam sesji w Firefoksie…");
-  try { return { session: await sessionFromFirefox() }; } catch (e) {
-    throw new Error(`Nie odebrano sesji z rozszerzenia, a Firefox też jej nie ma (${e.message}). Spróbuj ponownie albo użyj --cookie-file=PLIK.`);
+  if (opt.extension) {
+    const s = await sessionFromExtension();
+    if (!s) throw new Error("Nie odebrano sesji z rozszerzenia. Kliknij w nim „Połącz z aplikacją OSINT-IG” przy zamkniętej karcie aplikacji.");
+    return { session: s };
+  }
+  try { return { session: await sessionFromWindow() }; } catch (e) {
+    if (e.code !== "LOGIN_NO_BROWSER" && e.code !== "LOGIN_WINDOW_FAILED") throw e;
+    console.log(`  ${e.message} Szukam sesji w Firefoksie…`);
+    try { return { session: await sessionFromFirefox() }; } catch (ff) {
+      throw Object.assign(new Error(`${e.message} Firefox też nie pomógł: ${ff.message}`), { detail: e.detail });
+    }
   }
 }
 
@@ -326,9 +359,9 @@ function analyse(r) {
     return ["Instagram", "Instagram nie wpuszcza teraz zapytań bez sesji z Twojego adresu IP. To nie błąd programu: z sesją wszystko idzie dalej. Analiza profilu bez sesji zadziała po przerwie albo z innej sieci."];
   }
   if (c === "IG_RATE_LIMITED") return ["Instagram", "Instagram chwilowo ogranicza zapytania tej sesji. To nie błąd programu. Odczekaj 30–60 minut (albo zmień sieć, np. hotspot) i uruchom test ponownie, z większą pauzą: --pause=30."];
-  if (c === "IG_CHECKPOINT") return ["Instagram", "Instagram wymaga potwierdzenia konta (checkpoint). Zaloguj się na to konto w przeglądarce lub aplikacji IG, potwierdź tożsamość i połącz sesję jeszcze raz."];
-  if (c === "IG_SESSION_INVALID" || c === "SESSION_MISSING" || c === "BAD_REQUEST") return ["sesja", "Sesja jest nieważna albo niepełna. Zaloguj się ponownie na instagram.com i połącz sesję jeszcze raz (rozszerzenie → Połącz)."];
-  if (c === "NO_SESSION_SOURCE") return ["sesja", "Nie udało się odebrać sesji. Kliknij w rozszerzeniu „Połącz z aplikacją OSINT-IG” przy zamkniętej karcie aplikacji albo uruchom test z --firefox lub --cookie-file=PLIK. Zapytania bez sesji sprawdzono mimo to."];
+  if (c === "IG_CHECKPOINT") return ["Instagram", "Instagram wymaga potwierdzenia konta (checkpoint). Uruchom test jeszcze raz i potwierdź konto w otwartym oknie albo zrób to w aplikacji Instagrama."];
+  if (c === "IG_SESSION_INVALID" || c === "SESSION_MISSING" || c === "BAD_REQUEST") return ["sesja", "Sesja jest nieważna albo niepełna. Uruchom test jeszcze raz i zaloguj się w oknie, które się otworzy."];
+  if (c === "NO_SESSION_SOURCE") return ["sesja", "Konto nie zostało połączone. Uruchom test jeszcze raz i zaloguj się w oknie, które się otworzy. Inne sposoby: --firefox, --extension albo --cookie-file=PLIK. Zapytania bez sesji sprawdzono mimo to."];
   if (c === "IG_LOGIN_REQUIRED") return ["Instagram", "Instagram wymaga zalogowania. Uruchom test z sesją."];
   if (["NETWORK_ERROR", "TIMEOUT", "SERVER_UNREACHABLE", "STREAM_CLOSED"].includes(c)) return ["sieć", "Brak połączenia (z Instagramem albo z lokalnym serwerem). Sprawdź internet, VPN i czy serwer OSINT-IG działa."];
   if (c === "NO_PDF") return ["komputer", "Brak przeglądarki do zapisu PDF. Raport HTML powstał. Zainstaluj Chromium (sudo apt install chromium) albo wskaż przeglądarkę zmienną OSINT_BROWSER."];
@@ -390,7 +423,7 @@ function buildReport(info, startedAt) {
   } else if (skipped.length) {
     L.push("", `Pominięte: ${skipped.map((r) => `${r.label} (${scrub(r.detail)})`).join("; ")}.`);
   }
-  L.push("", "Ręcznie zostaje: okienko rozszerzenia pokazuje „zalogowano jako @…”; w aplikacji „Zmiany obserwujących” → Automatyczne sprawdzanie i powiadomienia.");
+  L.push("", "Ręcznie zostaje: w aplikacji przycisk „Zaloguj się” oraz „Zmiany obserwujących” → Automatyczne sprawdzanie i powiadomienia.");
   return { text: L.join("\n"), failed: failed.length };
 }
 
@@ -449,7 +482,7 @@ async function main() {
   await step("Odbiór sesji IG", {}, async () => {
     let got;
     try { got = await obtainSession(); } catch (e) {
-      return { status: "fail", detail: e.message, error: { code: "NO_SESSION_SOURCE", message: e.message } };
+      return { status: "fail", detail: e.message, error: { code: "NO_SESSION_SOURCE", message: e.message, detail: e.detail } };
     }
     ctx.session = got.session;
     if (!ctx.session) return { status: "skip", detail: got.note };

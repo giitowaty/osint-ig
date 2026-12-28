@@ -15,6 +15,7 @@ const STAGE_LABEL: Record<string, string> = {
   fetch: "Instagram",
   list: "Instagram",
   session: "sesja",
+  login: "logowanie",
   normalize: "normalizacja",
   analyze: "analiza",
   image: "obrazek",

@@ -78,9 +78,13 @@ Dwuklik **`build-exe.bat`** albo `npm run build:exe`. Skrypt `scripts/build-exe.
 Opcje: `--skip-tests`, `--skip-build` (sam test gotowej aplikacji), `--offline` (bez zapytania do IG), `--no-ui`.
 Kod wyjścia ≠ 0, gdy którykolwiek krok zawiedzie.
 
-## Podłączenie konta Instagram (ciasteczka)
+## Podłączenie konta Instagram
 
-Zakładka **Sesja IG → Połącz konto**. Najprościej:
+Kliknij **Zaloguj się** na ekranie startowym albo w zakładce *Sesja IG*. Otworzy się okno Chrome lub Edge ze stroną
+Instagrama. Zaloguj się w nim na **konto pomocnicze** (nie główne: to scraping, grozi blokadą). Okno zamknie się samo,
+a program sprawdzi konto. Hasła program nie odczytuje.
+
+Gdy okno nie działa, w zakładce **Sesja IG** są inne sposoby. Rozszerzenie:
 
 1. Zainstaluj rozszerzenie z folderu `extension/` (chrome://extensions lub edge://extensions → tryb dewelopera → „Załaduj rozpakowane”).
 2. Zaloguj się na instagram.com na **koncie pomocniczym** (nie głównym: to scraping, grozi blokadą).

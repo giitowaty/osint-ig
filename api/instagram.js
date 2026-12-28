@@ -225,7 +225,8 @@ async function igGet(trace, o) {
     if (res.status === 429 || /wait a few minutes|rate limit|spam/i.test(msg)) {
       const ms = tripCooldown(acctKey, res.headers.get("retry-after"));
       trace.log("warn", `Limit IG na koncie [${acctKey}]: wstrzymuję jego zapytania na ${Math.round(ms / 1000)} s (pozostałe konta pracują dalej).`);
-      throw fail("IG_RATE_LIMITED", { retryAfterMs: ms });
+      throw fail("IG_RATE_LIMITED", { retryAfterMs: ms,
+        hint: o.session ? undefined : "Bez logowania Instagram szybko odmawia. Zaloguj się w zakładce Sesja IG albo odczekaj kilkanaście minut." });
     }
     if (/checkpoint_required|challenge_required/.test(msg)) throw fail("IG_CHECKPOINT");
     if (res.status === 401 || /login_required/.test(msg)) {

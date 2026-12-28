@@ -60,7 +60,7 @@ export interface StreamHandlers {
  */
 export async function streamJob<T>(
   path: string,
-  opts: { session?: string; signal?: AbortSignal } & StreamHandlers = {}
+  opts: { session?: string; headers?: Record<string, string>; signal?: AbortSignal } & StreamHandlers = {}
 ): Promise<T> {
   let base: string
   try {
@@ -69,7 +69,7 @@ export async function streamJob<T>(
     throw unreachable(path, e)
   }
   const sep = path.includes("?") ? "&" : "?"
-  const headers: Record<string, string> = { Accept: "text/event-stream" }
+  const headers: Record<string, string> = { Accept: "text/event-stream", ...opts.headers }
   if (opts.session) headers["x-ig-cookies"] = opts.session
 
   let res: Response

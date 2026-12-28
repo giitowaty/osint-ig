@@ -1,12 +1,13 @@
 import * as React from "react"
-import { ArrowRightIcon, AtSignIcon, CircleAlertIcon, RotateCwIcon } from "lucide-react"
+import { ArrowRightIcon, AtSignIcon, CircleAlertIcon, KeyRoundIcon, RotateCwIcon } from "lucide-react"
 
 import { BrandMark } from "@/components/app-sidebar"
+import { LoginButton } from "@/components/login"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { analyze, checkHealth, normalizeUsername, validateUsername } from "@/lib/actions"
 import { isTauri } from "@/lib/runtime"
-import { navigate, useStore, type View } from "@/lib/store"
+import { hasAnySession, navigate, useStore, type View } from "@/lib/store"
 import { cn } from "@/lib/utils"
 
 const MAP: { view: View; title: string; text: string }[] = [
@@ -24,6 +25,7 @@ export function Welcome() {
   const [error, setError] = React.useState<string | null>(null)
   const history = useStore((s) => s.history)
   const health = useStore((s) => s.health)
+  const anySession = useStore(hasAnySession)
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -50,7 +52,7 @@ export function Welcome() {
           <div className="flex flex-col gap-2 sm:flex-row">
             <label
               className={cn(
-                "flex h-12 flex-1 items-center gap-2 border border-input bg-background px-3 focus-within:border-ring",
+                "flex h-12 items-center gap-2 border border-input bg-background px-3 focus-within:border-ring sm:flex-1",
                 error && "border-status-bad"
               )}
             >
@@ -83,6 +85,19 @@ export function Welcome() {
             </p>
           )}
         </form>
+
+        {!anySession && health.status !== "down" && (
+          <div className="flex max-w-2xl flex-wrap items-center gap-3 border p-3 text-sm">
+            <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 flex-1 basis-60">
+              <p className="font-medium">Zacznij od zalogowania</p>
+              <p className="text-muted-foreground">
+                Bez konta Instagram szybko odmawia. Otworzy się okno Instagrama, zaloguj się w nim raz na konto pomocnicze.
+              </p>
+            </div>
+            <LoginButton size="sm" />
+          </div>
+        )}
 
         {history.length > 0 && (
           <div className="flex flex-col gap-2">

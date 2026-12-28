@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner"
 
 import { ErrorPanel } from "@/components/error-panel"
+import { LoginButton, loginHelps } from "@/components/login"
 import { useNow } from "@/hooks/use-now"
 import { IgImage } from "@/components/ig-image"
 import { PageBody, Panel } from "@/components/profile-parts"
@@ -59,7 +60,7 @@ function ConnectionCard() {
           {state === "checking" ? <Spinner className="size-5" /> : <CookieIcon className="size-6 text-muted-foreground" />}
         </span>
       )}
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-52">
         <p className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">Konto Instagrama w aplikacji</p>
         {state === "ok" && (
           <p className="font-heading text-2xl font-semibold">
@@ -74,11 +75,13 @@ function ConnectionCard() {
         <p className="mt-0.5 text-xs text-muted-foreground">
           {s.cookie && s.meta
             ? `${s.meta.names.length} ciasteczek (${s.meta.names.join(", ")})${s.meta.format ? ` · źródło: ${FORMAT_LABEL[s.meta.format as keyof typeof FORMAT_LABEL] ?? s.meta.format}` : ""}${days != null ? ` · sessionid ważne jeszcze ${days} dni` : ""}${s.verifiedAt ? ` · sprawdzono ${new Date(s.verifiedAt).toLocaleTimeString("pl-PL")}` : ""}`
-            : "Bez sesji analiza profili działa, ale Instagram szybciej nakłada limity, a listy obserwujących są niedostępne."}
+            : "Bez logowania Instagram szybko odmawia, a listy obserwujących są niedostępne."}
         </p>
       </div>
+      {!s.cookie && <LoginButton />}
       {s.cookie && (
         <div className="flex flex-wrap gap-1.5">
+          {loginHelps(s.error?.code, true) && <LoginButton size="xs">Zaloguj się ponownie</LoginButton>}
           <Button size="xs" variant="outline" onClick={() => void verifySession()} disabled={s.verifying}>
             <RotateCwIcon data-icon="inline-start" />
             Sprawdź
@@ -384,7 +387,8 @@ function AccountPool() {
         })}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button size="xs" onClick={() => void importFirefox()} disabled={ffBusy}>
+        {sessions.some((e) => e.cookie) && <LoginButton size="xs">Zaloguj kolejne konto</LoginButton>}
+        <Button size="xs" variant="outline" onClick={() => void importFirefox()} disabled={ffBusy}>
           {ffBusy ? <Spinner className="size-3.5" data-icon="inline-start" /> : <CookieIcon data-icon="inline-start" />}
           Wczytaj sesję z Firefoksa
         </Button>
@@ -414,8 +418,7 @@ function AccountPool() {
         </div>
       )}
       <p className="mt-2 text-xs text-muted-foreground">
-        „Wczytaj z Firefoksa" bierze zalogowaną sesję IG wprost z przeglądarki (jeśli jesteś zalogowany na instagram.com).
-        Działa tylko lokalnie, dla Firefoksa; dla innych przeglądarek użyj „Dodaj konto ręcznie".
+        „Wczytaj sesję z Firefoksa" bierze konto, które jest już zalogowane na instagram.com w Firefoksie na tym komputerze.
       </p>
       <p className="mt-2 text-xs text-muted-foreground">
         Na razie wszystkie konta wychodzą z tego samego IP — to zmniejsza liczbę akcji na konto, ale IG może je kojarzyć po IP.
@@ -439,8 +442,8 @@ export function SessionView() {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
           <Panel
-            title={session.cookie ? "Podmień ciasteczka" : "Połącz konto Instagrama"}
-            description="Wybierz najwygodniejszy sposób. Ciasteczka zostają tylko na tym urządzeniu."
+            title="Inne sposoby połączenia konta"
+            description="Gdy okno logowania nie działa. Ciasteczka zostają tylko na tym urządzeniu."
           >
             <Tabs defaultValue="extension">
               <TabsList>
@@ -489,6 +492,7 @@ export function SessionView() {
           </Panel>
           <Panel title="Bezpieczeństwo">
             <ul className="flex flex-col gap-1.5 text-sm text-muted-foreground">
+              <li>Hasło wpisujesz na stronie Instagrama. Program dostaje dopiero sesję po zalogowaniu.</li>
               <li>Ciasteczka leżą tylko w {isTauri ? "magazynie aplikacji" : "localStorage tej przeglądarki"}, nie w zapisie sesji ani eksportach.</li>
               <li>Do lokalnego serwera trafiają na czas zapytania; nie są zapisywane ani logowane, a w diagnostyce widać tylko ich nazwy.</li>
               <li>Przechodzą wyłącznie ciasteczka instagram.com z białej listy.</li>

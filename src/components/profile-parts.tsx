@@ -310,6 +310,7 @@ export function ProfileGate({
             error={entry.error}
             steps={job?.steps}
             onRetry={() => void analyze(entry.username, { focus: false })}
+            onLogin={() => void analyze(entry.username, { focus: false })}
             onManual={manual ? undefined : () => setManualMode(true)}
             profileUrl={`https://www.instagram.com/${entry.username}/`}
           />
@@ -336,6 +337,7 @@ export function ProfileGate({
             steps={job?.steps}
             compact
             onRetry={() => void analyze(entry.username, { focus: false })}
+            onLogin={() => void analyze(entry.username, { focus: false })}
           />
         </div>
       )}

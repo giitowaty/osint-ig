@@ -1,5 +1,8 @@
 # OSINT-IG Collector — rozszerzenie Chrome / Edge
 
+Do podłączenia konta wystarczy przycisk **Zaloguj się** w aplikacji. Rozszerzenie
+przydaje się, gdy okno logowania nie działa albo chcesz pobierać listy z własnej przeglądarki.
+
 ## Instalacja lub aktualizacja
 
 1. Otwórz chrome://extensions lub edge://extensions i włącz tryb programisty.

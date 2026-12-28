@@ -10,6 +10,7 @@ import {
 import { toast } from "sonner"
 
 import { JobSteps, stageLabel } from "@/components/job-steps"
+import { LoginButton, loginHelps } from "@/components/login"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -17,7 +18,7 @@ import { useNow } from "@/hooks/use-now"
 import { diagnosticText } from "@/lib/api"
 import { fmtFixed, fmtMs } from "@/lib/analysis"
 import { openExternal } from "@/lib/runtime"
-import type { JobStep } from "@/lib/store"
+import { hasAnySession, useStore, type JobStep } from "@/lib/store"
 import type { ApiErrorBody } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -55,6 +56,7 @@ export function ErrorPanel({
   error,
   steps,
   onRetry,
+  onLogin,
   onManual,
   profileUrl,
   compact = false,
@@ -63,6 +65,8 @@ export function ErrorPanel({
   error: ApiErrorBody
   steps?: JobStep[]
   onRetry?: () => void
+  /** Co zrobić po zalogowaniu. Podane: przy błędach braku sesji pojawia się „Zaloguj się”. */
+  onLogin?: () => void
   onManual?: () => void
   profileUrl?: string
   compact?: boolean
@@ -70,6 +74,8 @@ export function ErrorPanel({
 }) {
   const u = error.upstream
   const [open, setOpen] = React.useState(!compact)
+  const anySession = useStore(hasAnySession)
+  const canLogin = onLogin && loginHelps(error.code, anySession)
 
   const copy = async () => {
     try {
@@ -87,7 +93,7 @@ export function ErrorPanel({
     >
       <div className="flex flex-wrap items-start gap-3 border-b border-status-bad/25 bg-status-bad/[0.06] px-4 py-3">
         <OctagonXIcon className="mt-0.5 size-5 shrink-0 text-status-bad" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 sm:basis-96">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-semibold">{error.message}</h3>
             <Badge variant="outline" className="font-mono text-[10px]">
@@ -103,8 +109,9 @@ export function ErrorPanel({
           {error.retryAfterMs ? <RetryCountdown ms={error.retryAfterMs} /> : null}
         </div>
         <div className="flex flex-wrap gap-1.5" data-print-hide>
+          {canLogin && <LoginButton size="sm" onDone={onLogin} />}
           {onRetry && (
-            <Button size="sm" onClick={onRetry}>
+            <Button size="sm" variant={canLogin ? "outline" : "default"} onClick={onRetry}>
               <RotateCwIcon data-icon="inline-start" />
               Ponów
             </Button>

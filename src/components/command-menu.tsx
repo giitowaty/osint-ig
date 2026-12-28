@@ -5,6 +5,7 @@ import {
   ImagesIcon,
   ColumnsIcon,
   KeyRoundIcon,
+  LogInIcon,
   ListOrderedIcon,
   LayoutDashboardIcon,
   MedalIcon,
@@ -35,6 +36,7 @@ import {
 } from "@/components/ui/command"
 import {
   analyze,
+  loginWithWindow,
   normalizeUsername,
   reanalyzeAll,
   validateUsername,
@@ -180,6 +182,13 @@ export function CommandMenu({
                 Pobierz ponownie wszystkie profile
               </CommandItem>
             )}
+            <CommandItem
+              value="zaloguj się na instagrama logowanie konto"
+              onSelect={() => run(() => void loginWithWindow())}
+            >
+              <LogInIcon />
+              Zaloguj się na Instagrama
+            </CommandItem>
             <CommandItem
               value="kolejka wiele kont wsadowo"
               onSelect={() => run(openQueue)}

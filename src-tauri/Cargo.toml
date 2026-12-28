@@ -1,6 +1,6 @@
 [package]
 name = "osint-ig"
-version = "0.5.0"
+version = "0.6.0"
 description = "OSINT-IG: analiza profili Instagram i mapa powiązań (desktop)"
 authors = ["Eryk Kunasz"]
 license = "MIT"

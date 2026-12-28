@@ -14,7 +14,7 @@ export const ALLOWED = [
 
 const VALUE_RE = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E"\\]{1,1024}$/
 
-export type CookieFormat = "osintig" | "header" | "json" | "netscape" | "sessionid"
+export type CookieFormat = "osintig" | "header" | "json" | "netscape" | "sessionid" | "login"
 
 export const FORMAT_LABEL: Record<CookieFormat, string> = {
   osintig: "paczka z rozszerzenia OSINT-IG",
@@ -22,6 +22,7 @@ export const FORMAT_LABEL: Record<CookieFormat, string> = {
   json: "JSON (Cookie-Editor / EditThisCookie)",
   netscape: "cookies.txt (Netscape)",
   sessionid: "sama wartość sessionid",
+  login: "okno logowania",
 }
 
 export interface CookieBundle {

@@ -80,4 +80,4 @@ function sessionFromHeaders(headers) {
   };
 }
 
-module.exports = { sessionFromHeaders, ALLOWED };
+module.exports = { sessionFromHeaders, ALLOWED, VALUE_RE };

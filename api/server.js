@@ -16,7 +16,8 @@
  *
  * Bezpieczeństwo: serwer przyjmuje wyłącznie nagłówek Host wskazujący na ten
  * komputer (ochrona przed DNS rebinding) i odrzuca zapytania z obcych stron
- * (nagłówek Origin spoza listy). Import sesji z Firefoksa działa tylko lokalnie.
+ * (nagłówek Origin spoza listy). Okno logowania i import sesji z Firefoksa
+ * działają tylko lokalnie.
  * -------------------------------------------------------------------------- */
 
 const http = require("http");
@@ -27,6 +28,7 @@ const { ApiError, CODES, toApiError } = require("./errors");
 const { Trace } = require("./trace");
 const { sessionFromHeaders } = require("./cookies");
 const { createExtensionBridge } = require("./extension-bridge");
+const { loginWithWindow } = require("./login-window");
 const { runSelftest } = require("./selftest");
 const { loadQueries } = require("./ig-queries");
 const {
@@ -42,7 +44,7 @@ const {
   buildPayload, buildPayloadTraced, normalizePosts, collectConnections, estimateAudience,
 } = require("./normalize");
 
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 const PORT = Number(process.env.PORT) || 8000;
 const HOST = process.env.HOST || "127.0.0.1";
 const STATIC_DIR = process.env.OSINT_STATIC_DIR || path.join(__dirname, "..", "dist");
@@ -361,6 +363,15 @@ const server = http.createServer(async (req, res) => {
 
       case "/api/errors":
         return sendJson(req, res, 200, { ok: true, codes: CODES });
+
+      case "/api/login": {
+        // Okno otwiera się na tym komputerze, więc tylko dla aplikacji, która na nim działa.
+        // Własny nagłówek: obca strona nie otworzy okna samym adresem w <img> (tam nie ma Origin).
+        if (!isLoopbackAddress(req.socket.remoteAddress) || req.headers["x-osint-bridge"] !== "1") {
+          return sendJson(req, res, 403, { ok: false, error: { code: "FORBIDDEN", message: "Okno logowania można otworzyć tylko z aplikacji na tym komputerze." } });
+        }
+        return runJob(req, res, u, "logowanie", (trace) => loginWithWindow(trace, { whoami: fetchWhoami }));
+      }
 
       case "/api/import/firefox": {
         // Czyta ciasteczka IG z lokalnego Firefoksa (serwer działa na tym samym PC).
@@ -777,7 +788,7 @@ const server = http.createServer(async (req, res) => {
         if (u.pathname.startsWith("/api/")) {
           return sendJson(req, res, 404, {
             ok: false,
-            error: { code: "NOT_FOUND", message: `Nieznany endpoint ${u.pathname}.`, hint: "Dostępne: /api/health, /api/profile, /api/list, /api/whoami, /api/selftest, /api/reels/user, /api/reels/likers, /api/img." },
+            error: { code: "NOT_FOUND", message: `Nieznany endpoint ${u.pathname}.`, hint: "Dostępne: /api/health, /api/profile, /api/list, /api/whoami, /api/login, /api/selftest, /api/reels/user, /api/reels/likers, /api/img." },
           });
         }
         return serveStatic(req, res, u.pathname);

@@ -180,6 +180,12 @@ Wymaga `npm run build`, Playwright z Chromium i ffmpeg. Sceny, napisy i pauzy zm
 `GET /api/reels/user?username=<nick>&limit=12` (ostatnie rolki profilu) i `GET /api/reels/likers?reel=<link|kod>`
 (lista polubień rolki) — używane przez zakładkę *Emulator* do uzupełniania brakujących linków.
 
+## Nowe w 0.6
+
+- **Zaloguj się** — jeden przycisk otwiera okno Chrome albo Edge ze stroną Instagrama; po zalogowaniu program
+  sam podłącza konto. Bez rozszerzenia i bez kopiowania ciasteczek. Szczegóły: *Podłączenie konta Instagram*.
+- `npm run test:live` też otwiera to okno, a gdy na porcie 8000 działa inna wersja programu, uruchamia obok własną.
+
 ## Nowe w 0.5
 
 - **Sesja zapisywana lokalnie** (IndexedDB): profile, listy, notatki i tagi wracają po odświeżeniu i restarcie.
@@ -251,9 +257,9 @@ Wymaga `npm run build`, Playwright z Chromium i ffmpeg. Sceny, napisy i pauzy zm
   **wspólne (pośrednie) powiązanie**. **Panel sterowania** nad widokiem pozwala
   jednym przyciskiem **pobrać listy obserwujących/obserwowanych wszystkich kont
   z sesji IG** (patrz niżej) albo wkleić/pobrać listę dla pojedynczego konta.
-- **Auto-pobieranie listy przez sesję IG (opcjonalne)** — w panelu wklejania
-  możesz podać własny `sessionid` (cookie z Twojej zalogowanej przeglądarki);
-  wtedy przycisk „⤓ Pobierz z sesji IG” automatycznie zaciąga listę
+- **Auto-pobieranie listy przez sesję IG (opcjonalne)** — po podłączeniu konta
+  (*Sesja IG* → **Zaloguj się**)
+  przycisk „⤓ Pobierz z sesji IG” automatycznie zaciąga listę
   obserwujących/obserwowanych wybranego konta (backend `/api/list`, paginacja z
   opóźnieniami). Cookie trzymane jest **tylko w Twoim `localStorage`**
   (widok *Sesja IG*), wysyłane do backendu nagłówkiem `x-ig-cookies` wyłącznie na
@@ -261,8 +267,8 @@ Wymaga `npm run build`, Playwright z Chromium i ffmpeg. Sceny, napisy i pauzy zm
   sesję — przeciw ToS IG i **może skutkować blokadą konta**; panel wyświetla
   wyraźne ostrzeżenie, by **nie używać głównego konta**, tylko osobnego „do zadań
   specjalnych”. Po zapisaniu cookie aplikacja weryfikuje sesję (`/api/whoami`) i
-  **pokazuje, z jakiego konta korzysta** („Zalogowano jako @…”). Nie obsługujemy
-  logowania loginem/hasłem (ryzyko, 2FA) — tylko cookie sesji.
+  **pokazuje, z jakiego konta korzysta** („Zalogowano jako @…”). Hasło wpisujesz
+  tylko na stronie Instagrama: program go nie widzi, dostaje samą sesję.
 - **Zbieracz listy (bookmarklet)** — alternatywa bez podawania cookie do
   narzędzia: przeciągany bookmarklet (`src/lib/collector.ts`), który uruchamiasz **sam,
   we własnej przeglądarce**, na otwartej liście obserwujących: przewija ją,
@@ -302,8 +308,8 @@ Serwer słucha tylko na `127.0.0.1` (zmienne: `PORT`, `HOST`, `OSINT_CACHE_TTL_M
 **Bezpieczeństwo serwera.** Serwer przyjmuje tylko nagłówek `Host` wskazujący na ten
 komputer (`127.0.0.1`, `localhost`, `[::1]`), więc obca strona nie odczyta API przez
 DNS rebinding. Odrzuca też zapytania z obcych stron (nagłówek `Origin` spoza
-`OSINT_ALLOWED_ORIGINS`). Import sesji z Firefoksa działa wyłącznie z tego samego
-komputera. Jeśli świadomie udostępniasz serwer w sieci lokalnej (`HOST=0.0.0.0`),
+`OSINT_ALLOWED_ORIGINS`). Okno logowania i import sesji z Firefoksa działają wyłącznie
+z tego samego komputera. Jeśli świadomie udostępniasz serwer w sieci lokalnej (`HOST=0.0.0.0`),
 dopisz adres do `OSINT_ALLOWED_HOSTS`, np. `OSINT_ALLOWED_HOSTS=192.168.1.10:8000`.
 
 ### Gdy Instagram zmieni zapytania (autotest)
@@ -333,8 +339,9 @@ raportem z analizą: co nie działa i czyja to wina (program, Instagram, sesja, 
 Na końcu pisze **„DZIAŁA GIT ✅”** albo listę problemów z opisem, co zrobić.
 
 ```bash
-npm run test:live                         # sesja z rozszerzenia: kliknij w nim „Połącz z aplikacją OSINT-IG”
+npm run test:live                         # otwiera okno, w którym logujesz się na Instagrama
 npm run test:live -- --firefox            # sesja z Firefoksa na tym komputerze
+npm run test:live -- --extension          # sesja z rozszerzenia: kliknij w nim „Połącz z aplikacją OSINT-IG”
 npm run test:live -- --cookie-file=PLIK   # ciasteczka z pliku (format jak w widoku Sesja IG)
 npm run test:live -- --anon               # tylko zapytania bez sesji
 ```
@@ -348,9 +355,10 @@ npm run test:live -- --anon               # tylko zapytania bez sesji
 - Ciasteczka nie trafiają do raportu, logów ani plików. Nazwa własnego konta jest
   maskowana (`--no-mask` ją pokazuje), a z list osób raport podaje tylko liczby.
 - Raport testowy „Zmian obserwujących” jest na końcu usuwany (`--keep-report` go zostawia).
-- Wynik: na ekranie i w `~/.osint-ig/test-na-zywo/raport-….md`. Przy odbiorze sesji
-  z rozszerzenia zamknij kartę aplikacji, inaczej to ona przejmie sesję. Gdy rozszerzenie
-  nie odezwie się przez 3 minuty, test sam szuka sesji w Firefoksie.
+- Wynik: na ekranie i w `~/.osint-ig/test-na-zywo/raport-….md`. Gdy okno logowania się nie
+  otworzy, test szuka sesji w Firefoksie. Przy `--extension` zamknij kartę aplikacji, inaczej
+  to ona przejmie sesję.
+- Test nie zapamiętuje konta: przy każdym uruchomieniu logujesz się od nowa.
 - Raport trafia od razu do schowka, jeśli system ma narzędzie do kopiowania (na Linuksie `xclip`,
   `xsel` albo `wl-copy`); `--no-copy` to wyłącza.
 
@@ -367,6 +375,7 @@ zawiera odpowiednią próbkę; aplikacja nie tworzy ich z brakujących danych.
 | `GET /api/profile?username=[&fresh=1][&stream=1]` | analiza profilu; `stream=1` → SSE z krokami na żywo |
 | `GET /api/list?username=&type=followers\|following` | lista przez sesję IG (nagłówek `x-ig-session`) |
 | `GET /api/whoami` | weryfikacja cookie sesji |
+| `GET /api/login` | okno logowania (tylko z tego komputera, nagłówek `x-osint-bridge: 1`); zwraca sesję i sprawdzone konto |
 | `GET /api/selftest[?username=instagram]` | autotest zapytań do IG (sesja opcjonalna) |
 | `GET /api/followers/page?username=&userId=[&cursor=]` | jedna strona obserwujących (do automatycznej analizy z punktami kontrolnymi) |
 | `GET /api/import/firefox` | odczyt zalogowanej sesji IG z lokalnego Firefoksa (tylko z tego komputera) |
@@ -410,9 +419,22 @@ Instagram może ograniczyć widoczną listę niezależnie od liczby obserwujący
 Panel oznacza taki wynik jako częściowy; **Wszyscy dostępni** obejmuje konta,
 które Instagram rzeczywiście udostępnił połączonej sesji.
 
-## Podłączenie konta Instagram (ciasteczka)
+## Podłączenie konta Instagram
 
-Zakładka **Sesja IG → Połącz konto**. Najprościej:
+Kliknij **Zaloguj się** (ekran startowy, zakładka *Sesja IG* albo komunikat o błędzie). Otworzy się okno Chrome lub Edge
+ze stroną Instagrama. Zaloguj się w nim na **konto pomocnicze** (nie główne: to scraping, grozi blokadą). Okno zamknie
+się samo, a program od razu sprawdzi, jakie to konto.
+
+- Hasło wpisujesz na stronie Instagrama. Program go nie odczytuje: z tego okna bierze tylko ciasteczka i adresy stron.
+- Okno jest prywatne i ma osobny, jednorazowy profil, kasowany po zamknięciu. Twoja zwykła przeglądarka zostaje nietknięta.
+- Gdy Instagram poprosi o kod albo potwierdzenie konta, zrób to w tym samym oknie. Poczeka na Ciebie do 10 minut.
+- Oknem steruje program i Instagram może to zauważyć (`navigator.webdriver`). Program tego nie ukrywa, więc
+  Instagram może poprosić o dodatkowe potwierdzenie albo wysłać maila o nowym logowaniu.
+- Potrzebny jest Chrome, Edge, Chromium albo Brave. Inną przeglądarkę z tej rodziny wskażesz w `OSINT_BROWSER`.
+
+### Inne sposoby
+
+Gdy okno logowania nie działa, konto podłączysz w zakładce **Sesja IG** przez rozszerzenie:
 
 1. Zainstaluj rozszerzenie z folderu `extension/` (chrome://extensions lub edge://extensions → tryb dewelopera → „Załaduj rozpakowane”).
 2. Zaloguj się na instagram.com na **koncie pomocniczym** (nie głównym: to scraping, grozi blokadą).
@@ -496,6 +518,7 @@ npm run build:names  # nadpisuje api/names-data.json
 | `src/lib/exporters.ts` | CSV, GEXF, Cypher, JSON node-link |
 | `api/server.js` | routing, SSE, cache, proxy obrazków, statyczny front |
 | `api/instagram.js` | zapytania do IG z diagnostyką i ochroną przed limitem |
+| `api/login-window.js`, `api/browsers.js` | okno logowania na Instagrama, szukanie zainstalowanych przeglądarek |
 | `api/errors.js`, `api/trace.js` | ustrukturyzowane błędy i kroki zadań |
 | `api/normalize.js`, `api/content.js`, `api/names.js` | normalizacja, tematyka/wydźwięk, heurystyka płci |
 | `src-tauri/` | powłoka desktop (Rust): start sidecara, log silnika do UI |
